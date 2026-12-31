@@ -1,0 +1,640 @@
+/// `CellIndex` validation, formatting, inspection, geometry (`to_latlng`, `boundary`, geodesic area),
+/// and full H3 hierarchy (`parent`, `center_child`, `children`, `child_position`, `child_at_position`,
+/// `compact_cells`, `uncompact_cells`).
+namespace h3_hex
+
+/// Validate and construct a `CellIndex` from a raw 64-bit H3 integer.
+/// Strictly checks reserved bits, mode == 1, base cell <= 121, unused tail `0b111...`,
+/// absence of `0b111` in active digits, and absence of deleted `K` subsequence on pentagons.
+pub fn CellIndex.from_u64(value: u64) -> CellIndex fails { H3Error } {
+    if ((value >> 56u64) & 0x87u64) != 0u64 {
+        fail .InvalidCellIndex { value }
+    }
+    if bits_get_mode(value) != MODE_CELL {
+        fail .InvalidCellIndex { value }
+    }
+    let base: u8 = bits_get_base_cell(value)
+    if base > MAX_BASE_CELL {
+        fail .InvalidCellIndex { value }
+    }
+
+    let res: u64 = bits_get_res(value).to_u64()
+    let unused_bitsize: u64 = (15u64 - res) * 3u64
+    let unused_mask: u64 = (1u64 << unused_bitsize) - 1u64
+    if ((value ^ ALL_ONES_U64) & unused_mask) != 0u64 {
+        fail .InvalidCellIndex { value }
+    }
+
+    let dirs_bitsize: u64 = res * 3u64
+    let dirs_mask: u64 = (1u64 << dirs_bitsize) - 1u64
+    let dirs: u64 = (value >> unused_bitsize) & dirs_mask
+    if bits_has_unused_dir(dirs) {
+        fail .InvalidCellIndex { value }
+    }
+
+    if base_cell_is_pentagon_u8(base) && res != 0u64 {
+        let offset: u64 = 64u64 - dirs_bitsize
+        let lz: u64 = (dirs << offset).leading_zeros()
+        if ((lz + 1u64) % 3u64) == 0u64 {
+            fail .InvalidCellIndex { value }
+        }
+    }
+
+    CellIndex { bits: value }
+}
+
+/// Return `true` if `value` is a valid 64-bit H3 `CellIndex`.
+@inline
+pub fn is_valid_cell(value: u64) -> bool {
+    let r: Result<CellIndex, H3Error> = try CellIndex.from_u64(value)
+    r.is_ok()
+}
+
+/// Parse a `CellIndex` from an ASCII hexadecimal byte slice (zero heap allocations).
+pub fn CellIndex.from_hex_bytes(bs: [u8]) -> CellIndex fails { H3Error } {
+    let raw: u64 = parse_hex_u64(bs)?
+    CellIndex.from_u64(raw)?
+}
+
+/// Parse a `CellIndex` from a hexadecimal string (e.g. `"85283473fffffff"`).
+pub fn CellIndex.from_hex(s: str) -> CellIndex fails { H3Error } {
+    CellIndex.from_hex_bytes(s)?
+}
+
+/// Construct a `CellIndex` from its base cell and slice of direction digits (`0..=15` digits).
+pub fn CellIndex.from_raw_parts(base: BaseCell, directions: [Direction]) -> CellIndex fails { H3Error } {
+    let n: u64 = directions.len()
+    if n > 15u64 {
+        fail .InvalidResolution { value: 255u8 }
+    }
+    let res: u8 = n.to_u8()
+    let idx: u64 = bits_set_base_cell(bits_set_res(DEFAULT_CELL_INDEX, res), base.value)
+    let i: u64 = 0u64
+    while i < n {
+        idx = bits_set_dir(idx, directions[i].value, (i + 1u64).to_u8())
+        i = i + 1u64
+    }
+    CellIndex.from_u64(idx)?
+}
+
+/// Raw 64-bit representation of the `CellIndex`.
+@inline
+pub fn CellIndex.to_u64(cell: CellIndex) -> u64 {
+    cell.bits
+}
+
+/// Format as lowercase hexadecimal into caller buffer (15 ASCII bytes for valid cells; zero allocations).
+@inline
+pub fn CellIndex.to_hex_into(cell: CellIndex, mut out: [u8]) -> u64 fails { H3Error } {
+    format_hex_into(cell.bits, mut out)?
+}
+
+/// Format as lowercase hexadecimal string (e.g. `"85283473fffffff"`).
+pub fn CellIndex.to_hex(cell: CellIndex) -> str {
+    format_hex(cell.bits)
+}
+
+/// Cell resolution (`0..=15`).
+@inline
+pub fn CellIndex.resolution(cell: CellIndex) -> Resolution {
+    res_unchecked(bits_get_res(cell.bits))
+}
+
+/// Cell base cell (`0..=121`).
+@inline
+pub fn CellIndex.base_cell(cell: CellIndex) -> BaseCell {
+    bc_unchecked(bits_get_base_cell(cell.bits))
+}
+
+/// Return `true` if the cell's resolution is Class III (odd).
+@inline
+pub fn CellIndex.is_res_class3(cell: CellIndex) -> bool {
+    (bits_get_res(cell.bits) & 1u8) == 1u8
+}
+
+/// Return `true` if this cell is one of the 12 pentagons at its resolution.
+@inline
+pub fn CellIndex.is_pentagon(cell: CellIndex) -> bool {
+    let base: u8 = bits_get_base_cell(cell.bits)
+    if !base_cell_is_pentagon_u8(base) {
+        return false
+    }
+    let res: u64 = bits_get_res(cell.bits).to_u64()
+    let unused_bitsize: u64 = (15u64 - res) * 3u64
+    let dirs_mask: u64 = (1u64 << (res * 3u64)) - 1u64
+    ((cell.bits >> unused_bitsize) & dirs_mask) == 0u64
+}
+
+/// Maximum number of icosahedron faces this cell may intersect (`5` for pentagons, `2` for hexagons).
+@inline
+pub fn CellIndex.max_face_count(cell: CellIndex) -> u64 {
+    if cell.is_pentagon() { 5u64 } else { 2u64 }
+}
+
+/// Return the direction digit at `res` (`1..=cell.resolution()`), or `.None`.
+@inline
+pub fn CellIndex.direction_at(cell: CellIndex, res: Resolution) -> Option<Direction> {
+    let cr: u8 = bits_get_res(cell.bits)
+    if res.value == 0u8 || res.value > cr {
+        return .None
+    }
+    .Some(Direction { value: bits_get_dir(cell.bits, res.value) })
+}
+
+/// Center point of this cell on the sphere (`LatLng` in radians; zero allocations).
+pub fn CellIndex.to_latlng(cell: CellIndex) -> LatLng {
+    let fijk: FaceIJK = faceijk_from_cell(cell)
+    let res: u8 = bits_get_res(cell.bits)
+    let v3: Vec3d = vec3d_from_vec2d(ijk_to_vec2d(fijk.coord), fijk.face, res, false)
+    vec3d_to_latlng(v3)
+}
+
+/// Exact cell boundary in CCW order, including Class III icosahedron edge-crossing distortion vertices.
+/// Zero heap allocations (`Boundary` is stack-allocated).
+pub fn CellIndex.boundary(cell: CellIndex) -> Boundary {
+    let fijk: FaceIJK = faceijk_from_cell(cell)
+    let res: u8 = bits_get_res(cell.bits)
+    if cell.is_pentagon() {
+        faceijk_pentagon_boundary(fijk, res, 0u8, NUM_PENT_VERTS)
+    } else {
+        faceijk_hexagon_boundary(fijk, res, 0u8, NUM_HEX_VERTS)
+    }
+}
+
+/// Exact geodesic area of this cell in square radians (zero allocations).
+pub fn CellIndex.area_rads2(cell: CellIndex) -> f64 {
+    boundary_area_rads2(cell.boundary())
+}
+
+/// Exact geodesic area of this cell in square kilometers (zero allocations).
+pub fn CellIndex.area_km2(cell: CellIndex) -> f64 {
+    cell.area_rads2() * EARTH_RADIUS_KM * EARTH_RADIUS_KM
+}
+
+/// Exact geodesic area of this cell in square meters (zero allocations).
+pub fn CellIndex.area_m2(cell: CellIndex) -> f64 {
+    cell.area_km2() * 1_000_000.0
+}
+
+/// All icosahedron faces intersected by this cell (zero allocations).
+pub fn CellIndex.icosahedron_faces(cell: CellIndex) -> FaceSet {
+    let res: u8 = bits_get_res(cell.bits)
+    let is_pent: bool = cell.is_pentagon()
+
+    // Class II pentagons have all vertices on face edges; delegate to center child (Class III).
+    if is_pent && (res & 1u8) == 0u8 {
+        let child_res: u8 = res + 1u8
+        let b: u64 = bits_set_dir(bits_set_res(cell.bits, child_res), 0u8, child_res)
+        return CellIndex { bits: b }.icosahedron_faces()
+    }
+
+    let fijk: FaceIJK = faceijk_from_cell(cell)
+    let z_fijk: FaceIJK = FaceIJK { face: 0u8, coord: CoordIJK { i: 0i32, j: 0i32, k: 0i32 } }
+    let verts: [FaceIJK; 6] = [z_fijk; 6]
+    let v_count: u64 = if is_pent { 5u64 } else { 6u64 }
+    let adj_res: u8 = faceijk_vertices(fijk, res, v_count, mut verts)
+
+    let faces: FaceSet = FaceSet.new()
+    let i: u64 = 0u64
+    while i < v_count {
+        let vf: FaceIJK = verts[i]
+        if is_pent {
+            faceijk_adjust_pentagon_vertex_overage(mut vf, adj_res)
+        } else {
+            let _ = faceijk_adjust_overage_class2(mut vf, adj_res, false, true)
+        }
+        faceset_insert_u8(mut faces, vf.face)
+        i = i + 1u64
+    }
+    faces
+}
+
+/// Write all 122 resolution-0 base cells into `out` (zero allocations).
+pub fn CellIndex.base_cells_into(mut out: [CellIndex]) -> u64 fails { H3Error } {
+    if out.len() < 122u64 {
+        fail .BufferTooSmall { needed: 122u64, available: out.len() }
+    }
+    let bc: u8 = 0u8
+    while bc < 122u8 {
+        out[bc.to_u64()] = CellIndex { bits: bits_set_base_cell(DEFAULT_CELL_INDEX, bc) }
+        bc = bc + 1u8
+    }
+    122u64
+}
+
+/// Return all 122 resolution-0 base cells.
+pub fn CellIndex.base_cells() -> Vec<CellIndex> {
+    let out: Vec<CellIndex> = Vec.with_capacity<CellIndex>(122u64)
+    let bc: u8 = 0u8
+    while bc < 122u8 {
+        out.push(CellIndex { bits: bits_set_base_cell(DEFAULT_CELL_INDEX, bc) })
+        bc = bc + 1u8
+    }
+    out
+}
+
+/// Write all 12 pentagon cells at resolution `r` into `out` (zero allocations).
+pub fn Resolution.pentagons_into(r: Resolution, mut out: [CellIndex]) -> u64 fails { H3Error } {
+    if out.len() < 12u64 {
+        fail .BufferTooSmall { needed: 12u64, available: out.len() }
+    }
+    let template: u64 = bits_set_unused(bits_set_res(0x0800_0000_0000_0000u64, r.value), r.value)
+    let i: u64 = 0u64
+    while i < 12u64 {
+        out[i] = CellIndex { bits: bits_set_base_cell(template, PENTAGON_BASE_CELLS[i]) }
+        i = i + 1u64
+    }
+    12u64
+}
+
+/// Return all 12 pentagon cells at resolution `r`.
+pub fn Resolution.pentagons(r: Resolution) -> Vec<CellIndex> {
+    let out: Vec<CellIndex> = Vec.with_capacity<CellIndex>(12u64)
+    let template: u64 = bits_set_unused(bits_set_res(0x0800_0000_0000_0000u64, r.value), r.value)
+    let i: u64 = 0u64
+    while i < 12u64 {
+        out.push(CellIndex { bits: bits_set_base_cell(template, PENTAGON_BASE_CELLS[i]) })
+        i = i + 1u64
+    }
+    out
+}
+
+/// First cell index in canonical ordering at resolution `r`.
+@inline
+pub fn CellIndex.first(r: Resolution) -> CellIndex {
+    let b: u64 = bits_set_res(0x0800_0000_0000_0000u64, r.value)
+    CellIndex { bits: bits_set_unused(b, r.value) }
+}
+
+/// Last cell index in canonical ordering at resolution `r`.
+@inline
+pub fn CellIndex.last(r: Resolution) -> CellIndex {
+    let b: u64 = bits_set_res(0x080f_3b6d_b6db_6db6u64, r.value)
+    CellIndex { bits: bits_set_unused(b, r.value) }
+}
+
+/// Next cell in canonical ordering at the same resolution, or `.None` if last.
+pub fn CellIndex.succ(cell: CellIndex) -> Option<CellIndex> {
+    let ij_mask: u64 = 0x0000_1b6d_b6db_6db6u64 // 0o666666666666666
+    let res: u8 = bits_get_res(cell.bits)
+    let res_off: u64 = bits_dir_offset(res)
+    let shifted: u64 = cell.bits >> res_off
+    let bitpos: u64 = (shifted ^ ij_mask).trailing_zeros()
+    let respos: u64 = bitpos / 3u64
+
+    let clear_mask: u64 = ((1u64 << (respos * 3u64)) - 1u64) ^ ALL_ONES_U64
+    let b: u64 = bits_set_unused((shifted & clear_mask) << res_off, res)
+
+    if respos < res.to_u64() {
+        let one: u64 = 1u64 << (res_off + respos * 3u64)
+        b = b + one
+        if is_valid_cell(b) {
+            return .Some(CellIndex { bits: b })
+        }
+        return .Some(CellIndex { bits: b + one })
+    }
+
+    let bc: u8 = bits_get_base_cell(cell.bits)
+    if bc == MAX_BASE_CELL {
+        .None
+    } else {
+        .Some(CellIndex { bits: bits_set_base_cell(b, bc + 1u8) })
+    }
+}
+
+/// Previous cell in canonical ordering at the same resolution, or `.None` if first.
+pub fn CellIndex.pred(cell: CellIndex) -> Option<CellIndex> {
+    let res: u8 = bits_get_res(cell.bits)
+    let res_off: u64 = bits_dir_offset(res)
+    let shifted: u64 = cell.bits >> res_off
+    let bitpos: u64 = shifted.trailing_zeros()
+    let respos: u64 = bitpos / 3u64
+
+    let set_mask: u64 = (1u64 << (respos * 3u64)) - 1u64
+    let b: u64 = bits_set_unused((shifted | (0x0000_1b6d_b6db_6db6u64 & set_mask)) << res_off, res)
+
+    if respos < res.to_u64() {
+        let one: u64 = 1u64 << (res_off + respos * 3u64)
+        b = b - one
+        if is_valid_cell(b) {
+            return .Some(CellIndex { bits: b })
+        }
+        return .Some(CellIndex { bits: b - one })
+    }
+
+    let bc: u8 = bits_get_base_cell(cell.bits)
+    if bc == 0u8 {
+        .None
+    } else {
+        .Some(CellIndex { bits: bits_set_base_cell(b, bc - 1u8) })
+    }
+}
+
+// --- Hierarchy ---
+
+/// Parent cell at coarser (or equal) resolution `target`, or `.None` if `target > cell.resolution()`.
+@inline
+pub fn CellIndex.parent(cell: CellIndex, target: Resolution) -> Option<CellIndex> {
+    if target.value > bits_get_res(cell.bits) {
+        return .None
+    }
+    let b: u64 = bits_set_res(cell.bits, target.value)
+    .Some(CellIndex { bits: bits_set_unused(b, target.value) })
+}
+
+/// Center child cell at finer (or equal) resolution `target`, or `.None` if `target < cell.resolution()`.
+@inline
+pub fn CellIndex.center_child(cell: CellIndex, target: Resolution) -> Option<CellIndex> {
+    let cur_res: u8 = bits_get_res(cell.bits)
+    if target.value < cur_res {
+        return .None
+    }
+    let start: u64 = bits_dir_offset(cur_res)
+    let stop: u64 = bits_dir_offset(target.value)
+    let mask: u64 = ((1u64 << (start - stop)) - 1u64) << stop
+    let b: u64 = bits_set_res(cell.bits, target.value)
+    .Some(CellIndex { bits: b & (mask ^ ALL_ONES_U64) })
+}
+
+/// Exact number of children at resolution `target` (`0` if `target < cell.resolution()`).
+@inline
+pub fn CellIndex.children_count(cell: CellIndex, target: Resolution) -> u64 {
+    let cur_res: u8 = bits_get_res(cell.bits)
+    if cur_res > target.value {
+        return 0u64
+    }
+    if cur_res == target.value {
+        return 1u64
+    }
+    let delta: u64 = (target.value - cur_res).to_u64()
+    if cell.is_pentagon() {
+        PENTAGON_CHILDREN_COUNTS[delta]
+    } else {
+        HEXAGON_CHILDREN_COUNTS[delta]
+    }
+}
+
+/// Position of `cell` within the ordered list of children of its parent at `parent_res`.
+/// Returns `.None` if `parent_res > cell.resolution()`.
+pub fn CellIndex.child_position(cell: CellIndex, parent_res: Resolution) -> Option<u64> {
+    let cell_res: u8 = bits_get_res(cell.bits)
+    if parent_res.value > cell_res {
+        return .None
+    }
+    let parent_cell: CellIndex = cell.parent(parent_res) ?? return .None
+    let total: u64 = 0u64
+
+    if parent_cell.is_pentagon() {
+        let r: u8 = parent_res.value + 1u8
+        while r <= cell_res {
+            let p_prev: CellIndex = cell.parent(res_unchecked(r - 1u8)) ?? return .None
+            let prev_is_pent: bool = p_prev.is_pentagon()
+            let digit: u8 = bits_get_dir(cell.bits, r)
+            if prev_is_pent && digit > 0u8 {
+                digit = digit - 1u8
+            }
+            if digit != 0u8 {
+                let diff: u64 = (cell_res - r).to_u64()
+                let hex_cnt: u64 = HEXAGON_CHILDREN_COUNTS[diff]
+                let cnt0: u64 = if prev_is_pent { PENTAGON_CHILDREN_COUNTS[diff] } else { hex_cnt }
+                total = total + (digit - 1u8).to_u64() * hex_cnt + cnt0
+            }
+            r = r + 1u8
+        }
+    } else {
+        let r: u8 = parent_res.value + 1u8
+        while r <= cell_res {
+            let diff: u64 = (cell_res - r).to_u64()
+            let digit: u64 = bits_get_dir(cell.bits, r).to_u64()
+            total = total + digit * HEXAGON_CHILDREN_COUNTS[diff]
+            r = r + 1u8
+        }
+    }
+
+    .Some(total)
+}
+
+/// Child cell at `position` within the ordered list of children at resolution `target`.
+/// Returns `.None` if `target < cell.resolution()` or `position >= cell.children_count(target)`.
+pub fn CellIndex.child_at_position(cell: CellIndex, position: u64, target: Resolution) -> Option<CellIndex> {
+    let cur_res_init: u8 = bits_get_res(cell.bits)
+    if target.value < cur_res_init || position >= cell.children_count(target) {
+        return .None
+    }
+
+    let pos: u64 = position
+    let child: u64 = bits_set_res(cell.bits, target.value)
+    let cur_res: u8 = cur_res_init
+
+    if cell.is_pentagon() {
+        let r: u8 = cur_res_init + 1u8
+        while r <= target.value {
+            cur_res = r
+            let diff: u64 = (target.value - r).to_u64()
+            let pent_cnt: u64 = PENTAGON_CHILDREN_COUNTS[diff]
+            if pos < pent_cnt {
+                child = bits_set_dir(child, 0u8, r)
+            } else {
+                let hex_cnt: u64 = HEXAGON_CHILDREN_COUNTS[diff]
+                pos = pos - pent_cnt
+                let digit: u8 = ((pos / hex_cnt) + 2u64).to_u8()
+                child = bits_set_dir(child, digit, r)
+                pos = pos % hex_cnt
+                break
+            }
+            r = r + 1u8
+        }
+    }
+
+    let r2: u8 = cur_res + 1u8
+    while r2 <= target.value {
+        let diff: u64 = (target.value - r2).to_u64()
+        let hex_cnt: u64 = HEXAGON_CHILDREN_COUNTS[diff]
+        let digit: u8 = (pos / hex_cnt).to_u8()
+        child = bits_set_dir(child, digit, r2)
+        pos = pos % hex_cnt
+        r2 = r2 + 1u8
+    }
+
+    .Some(CellIndex { bits: child })
+}
+
+/// Write all children of `cell` at resolution `target` in canonical order into `out` (zero heap allocations).
+pub fn CellIndex.children_into(cell: CellIndex, target: Resolution, mut out: [CellIndex]) -> u64 fails { H3Error } {
+    let count: u64 = cell.children_count(target)
+    if count == 0u64 {
+        return 0u64
+    }
+    if out.len() < count {
+        fail .BufferTooSmall { needed: count, available: out.len() }
+    }
+
+    let parent_res: u8 = bits_get_res(cell.bits)
+    let target_res: u8 = target.value
+    let delta: u64 = (target_res - parent_res).to_u64()
+
+    let scratch: u64 = cell.bits
+    if delta != 0u64 {
+        let mask: u64 = ((1u64 << (delta * 3u64)) - 1u64) << bits_dir_offset(target_res)
+        scratch = bits_set_res(scratch & (mask ^ ALL_ONES_U64), target_res)
+    }
+
+    let skip_res: i32 = if cell.is_pentagon() { target_res.to_i32() } else { -1i32 }
+    let w: u64 = 0u64
+    let rem: u64 = count
+
+    while rem > 0u64 {
+        out[w] = CellIndex { bits: scratch }
+        w = w + 1u64
+        rem = rem - 1u64
+
+        if rem > 0u64 {
+            let r: u8 = target_res
+            while r > parent_res {
+                let one: u64 = 1u64 << bits_dir_offset(r)
+                scratch = scratch + one
+                let dir: u8 = bits_get_dir(scratch, r)
+
+                if skip_res == r.to_i32() && dir == DIR_K {
+                    scratch = scratch + one
+                    skip_res = skip_res - 1i32
+                    dir = bits_get_dir(scratch, r)
+                }
+
+                if dir > 6u8 {
+                    scratch = bits_clr_dir(scratch, r)
+                    r = r - 1u8
+                    continue
+                }
+                break
+            }
+        }
+    }
+
+    w
+}
+
+/// Collect all children of `cell` at resolution `target` in canonical order.
+pub fn CellIndex.children(cell: CellIndex, target: Resolution) -> Vec<CellIndex> {
+    let count: u64 = cell.children_count(target)
+    if count == 0u64 {
+        return Vec.new<CellIndex>()
+    }
+    let out: Vec<CellIndex> = Vec.filled<CellIndex>(count, cell)
+    let _ = cell.children_into(target, mut out.items.slice_mut(0u64, count)) ?? 0u64
+    out
+}
+
+/// Compute the last sibling index needed to compact `cell` up to coarser resolution `res`.
+@inline
+priv fn compute_last_sibling(cell: CellIndex, res: u8) -> CellIndex {
+    let cell_res: u8 = bits_get_res(cell.bits)
+    let diff: u64 = (cell_res - res).to_u64()
+    let mask: u64 = (1u64 << (diff * 3u64)) - 1u64
+    let off: u64 = bits_dir_offset(cell_res)
+    let new_dirs: u64 = (0x0000_1b6d_b6db_6db6u64 & mask) << off
+    CellIndex { bits: (cell.bits & ((mask << off) ^ ALL_ONES_U64)) | new_dirs }
+}
+
+/// Compact a homogeneous set of unique cells into the minimal covering set of ancestors.
+/// Fails `H3Error.ResolutionMismatch` if cells have differing resolutions, or `H3Error.DuplicateInput` if duplicates exist.
+pub fn compact_cells(cells: [CellIndex]) -> Vec<CellIndex> fails { H3Error } {
+    let n: u64 = cells.len()
+    if n == 0u64 {
+        return Vec.new<CellIndex>()
+    }
+
+    let res: u8 = bits_get_res(cells[0u64].bits)
+    let buf: Vec<CellIndex> = Vec.with_capacity<CellIndex>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let c: CellIndex = cells[i]
+        let cr: u8 = bits_get_res(c.bits)
+        if cr != res {
+            fail .ResolutionMismatch { expected: res, got: cr }
+        }
+        buf.push(c)
+        i = i + 1u64
+    }
+
+    buf.sort()
+
+    // Verify uniqueness.
+    let j: u64 = 1u64
+    while j < n {
+        if buf[j] == buf[j - 1u64] {
+            fail .DuplicateInput
+        }
+        j = j + 1u64
+    }
+
+    let rd: u64 = 0u64
+    let wr: u64 = 0u64
+    while rd < n {
+        let cell: CellIndex = buf[rd]
+        let compacted: bool = false
+        if res != 0u8 && bits_get_dir(cell.bits, res) == 0u8 {
+            let r: u8 = 0u8
+            while r < res {
+                let parent_cell: CellIndex = cell.parent(res_unchecked(r)) ?? cell
+                let cnt: u64 = parent_cell.children_count(res_unchecked(res))
+                if cnt > 0u64 && rd + cnt - 1u64 < n {
+                    let expected: CellIndex = compute_last_sibling(cell, r)
+                    if buf[rd + cnt - 1u64] == expected {
+                        rd = rd + cnt
+                        buf[wr] = parent_cell
+                        wr = wr + 1u64
+                        compacted = true
+                        break
+                    }
+                }
+                r = r + 1u8
+            }
+        }
+        if !compacted {
+            rd = rd + 1u64
+            buf[wr] = cell
+            wr = wr + 1u64
+        }
+    }
+
+    buf.truncate(wr)
+    buf
+}
+
+/// Exact number of cells produced by `uncompact_cells(compacted, target)`.
+pub fn uncompact_size(compacted: [CellIndex], target: Resolution) -> u64 fails { H3Error } {
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    let n: u64 = compacted.len()
+    while i < n {
+        let c: CellIndex = compacted[i]
+        let cr: u8 = bits_get_res(c.bits)
+        if cr > target.value {
+            fail .ResolutionMismatch { expected: target.value, got: cr }
+        }
+        total = total + c.children_count(target)
+        i = i + 1u64
+    }
+    total
+}
+
+/// Expand a compacted cell set to uniform resolution `target`.
+pub fn uncompact_cells(compacted: [CellIndex], target: Resolution) -> Vec<CellIndex> fails { H3Error } {
+    let total: u64 = uncompact_size(compacted, target)?
+    if total == 0u64 {
+        return Vec.new<CellIndex>()
+    }
+    let out: Vec<CellIndex> = Vec.filled<CellIndex>(total, compacted[0u64])
+    let pos: u64 = 0u64
+    let i: u64 = 0u64
+    let n: u64 = compacted.len()
+    while i < n {
+        let c: CellIndex = compacted[i]
+        let cnt: u64 = c.children_count(target)
+        let _ = c.children_into(target, mut out.items.slice_mut(pos, pos + cnt))?
+        pos = pos + cnt
+        i = i + 1u64
+    }
+    out
+}

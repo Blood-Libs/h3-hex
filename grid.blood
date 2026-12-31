@@ -1,0 +1,863 @@
+/// Hexagonal grid traversal, pentagon-safe BFS fallback, ring extraction,
+/// local IJ coordinate unfolding, grid distance, and shortest grid path cells.
+namespace h3_hex
+
+/// Maximum number of cells produced by `grid_disk(k)` (`3*k*(k+1) + 1`, capped at res-15 total cells).
+@inline
+pub fn max_grid_disk_size(k: u32) -> u64 {
+    if k >= 13_780_510u32 {
+        return RES_CELL_COUNT[15u64]
+    }
+    let ku: u64 = k.to_u64()
+    3u64 * ku * (ku + 1u64) + 1u64
+}
+
+/// Maximum number of cells produced by `grid_ring(k)` (`1` for `k == 0`, else `6 * k`).
+@inline
+pub fn max_grid_ring_size(k: u32) -> u64 {
+    if k == 0u32 { 1u64 } else { 6u64 * k.to_u64() }
+}
+
+/// Step one cell from `origin` in `direction` (`1..=6`) with `rotations` CCW 60-deg reorientation.
+/// Returns `.None` only when stepping off a pentagon along its deleted `K` axis.
+priv fn neighbor_rotations(origin: CellIndex, direction: u8, rotations_in: u8) -> Option<(CellIndex, u8)> {
+    let rotations: u8 = rotations_in
+    let current: u64 = origin.bits
+    let dir: u8 = dir_rot60_ccw(direction, rotations)
+
+    let origin_res: u8 = bits_get_res(current)
+    let res: u8 = origin_res
+    let shift: u64 = bits_dir_offset(origin_res)
+    let r: u8 = origin_res
+    while r >= 1u8 {
+        let from_d: u64 = (current >> shift) & 7u64
+        let to_d: u64 = dir.to_u64()
+        let tbl_idx: u64 = from_d * 7u64 + to_d
+        let clear_mask: u64 = (7u64 << shift) ^ ALL_ONES_U64
+        let next_dir: u8 = if (r & 1u8) == 1u8 {
+            current = (current & clear_mask) | (NEW_DIRECTION_II[tbl_idx].to_u64() << shift)
+            NEW_ADJUSTMENT_II[tbl_idx]
+        } else {
+            current = (current & clear_mask) | (NEW_DIRECTION_III[tbl_idx].to_u64() << shift)
+            NEW_ADJUSTMENT_III[tbl_idx]
+        }
+        if next_dir == DIR_CENTER {
+            break
+        }
+        dir = next_dir
+        res = r - 1u8
+        r = r - 1u8
+        shift = shift + 3u64
+    }
+
+    let old_bc: BaseCell = origin.base_cell()
+    let new_rotations: u8 = if res == 0u8 {
+        let opt_nb: Option<BaseCell> = bc_neighbor(old_bc, dir)
+        if opt_nb is .Some(nb_bc) {
+            current = bits_set_base_cell(current, nb_bc.value)
+            bc_neighbor_rotation(old_bc, dir)
+        } else {
+            // Deleted K vertex at base cell level -> step to IK neighbor and skip K subsequence.
+            let ik_bc: BaseCell = bc_neighbor(old_bc, DIR_IK) ?? return .None
+            current = bits_set_base_cell(current, ik_bc.value)
+            current = bits_rotate60_ccw(current, 1u8)
+            rotations = rotations + 1u8
+            bc_neighbor_rotation(old_bc, DIR_IK)
+        }
+    } else {
+        0u8
+    }
+
+    let new_bc: BaseCell = bc_unchecked(bits_get_base_cell(current))
+    if new_bc.is_pentagon() {
+        let already_adjusted_k: bool = false
+
+        if bits_first_axe(current) == DIR_K {
+            if old_bc == new_bc {
+                let old_leading: u8 = bits_first_axe(origin.bits)
+                if old_leading == 0u8 {
+                    return .None
+                }
+                if old_leading == DIR_JK {
+                    current = bits_rotate60_ccw(current, 1u8)
+                    rotations = rotations + 1u8
+                } else if old_leading == DIR_IK {
+                    current = bits_rotate60_cw(current, 1u8)
+                    rotations = rotations + 5u8
+                }
+            } else {
+                let old_home_face: u8 = BASE_CELL_HOME_FACE[old_bc.value.to_u64()]
+                if bc_is_cw_offset(new_bc, old_home_face) {
+                    current = bits_rotate60_cw(current, 1u8)
+                }
+                already_adjusted_k = true
+            }
+        }
+
+        let k: u8 = 0u8
+        while k < new_rotations {
+            current = bits_pentagon_rotate60_ccw(current)
+            k = k + 1u8
+        }
+
+        if old_bc != new_bc {
+            let lead_dir: u8 = bits_first_axe(current)
+            if bc_is_polar_pentagon(new_bc) {
+                if old_bc.value != 118u8 && old_bc.value != 8u8 && lead_dir != DIR_JK {
+                    rotations = rotations + 1u8
+                }
+            } else if !already_adjusted_k && lead_dir == DIR_IK {
+                rotations = rotations + 1u8
+            }
+        }
+    } else if new_rotations != 0u8 {
+        current = bits_rotate60_ccw(current, new_rotations)
+    }
+
+    .Some((CellIndex { bits: current }, (rotations + new_rotations) % 6u8))
+}
+
+/// Find the direction (`1..=6`) from `origin` to neighboring cell `destination`, or `.None`.
+priv fn direction_for_neighbor(origin: CellIndex, destination: CellIndex) -> Option<u8> {
+    if bits_get_res(origin.bits) != bits_get_res(destination.bits) {
+        return .None
+    }
+    let start: u8 = if origin.is_pentagon() { 2u8 } else { 1u8 }
+    let d: u8 = start
+    while d <= 6u8 {
+        if neighbor_rotations(origin, d, 0u8) is .Some(pair) {
+            if pair.0 == destination {
+                return .Some(d)
+            }
+        }
+        d = d + 1u8
+    }
+    .None
+}
+
+// --- Zero-Alloc Fast Spiral & Stack/Heap Safe Grid Disk ---
+
+/// Fast spiral `grid_disk` directly into caller buffer. Returns `.None` if any pentagon is encountered.
+priv fn grid_disk_fast_into_opt(origin: CellIndex, k: u32, mut out: [CellIndex]) -> Option<u64> {
+    if origin.is_pentagon() {
+        return .None
+    }
+    out[0u64] = origin
+    if k == 0u32 {
+        return .Some(1u64)
+    }
+
+    let cur: CellIndex = origin
+    let rots: u8 = 0u8
+    let w: u64 = 1u64
+    let ring: u32 = 1u32
+
+    while ring <= k {
+        let step0: Option<(CellIndex, u8)> = neighbor_rotations(cur, DIR_I, rots)
+        let .Some(p0) = step0 else { return .None }
+        cur = p0.0
+        rots = p0.1
+
+        let side: u64 = 0u64
+        while side < 6u64 {
+            let side_dir: u8 = RING_DIRECTIONS[side]
+            let pos: u32 = 0u32
+            while pos < ring {
+                let step: Option<(CellIndex, u8)> = neighbor_rotations(cur, side_dir, rots)
+                let .Some(p) = step else { return .None }
+                cur = p.0
+                rots = p.1
+                if cur.is_pentagon() {
+                    return .None
+                }
+                out[w] = cur
+                w = w + 1u64
+                pos = pos + 1u32
+            }
+            side = side + 1u64
+        }
+        ring = ring + 1u32
+    }
+
+    .Some(w)
+}
+
+/// Fast spiral `grid_disk_distances` directly into caller buffers. Returns `.None` if any pentagon is encountered.
+priv fn grid_disk_distances_fast_into_opt(
+    origin: CellIndex,
+    k: u32,
+    mut out_cells: [CellIndex],
+    mut out_dists: [u32],
+) -> Option<u64> {
+    if origin.is_pentagon() {
+        return .None
+    }
+    out_cells[0u64] = origin
+    out_dists[0u64] = 0u32
+    if k == 0u32 {
+        return .Some(1u64)
+    }
+
+    let cur: CellIndex = origin
+    let rots: u8 = 0u8
+    let w: u64 = 1u64
+    let ring: u32 = 1u32
+
+    while ring <= k {
+        let step0: Option<(CellIndex, u8)> = neighbor_rotations(cur, DIR_I, rots)
+        let .Some(p0) = step0 else { return .None }
+        cur = p0.0
+        rots = p0.1
+
+        let side: u64 = 0u64
+        while side < 6u64 {
+            let side_dir: u8 = RING_DIRECTIONS[side]
+            let pos: u32 = 0u32
+            while pos < ring {
+                let step: Option<(CellIndex, u8)> = neighbor_rotations(cur, side_dir, rots)
+                let .Some(p) = step else { return .None }
+                cur = p.0
+                rots = p.1
+                if cur.is_pentagon() {
+                    return .None
+                }
+                out_cells[w] = cur
+                out_dists[w] = ring
+                w = w + 1u64
+                pos = pos + 1u32
+            }
+            side = side + 1u64
+        }
+        ring = ring + 1u32
+    }
+
+    .Some(w)
+}
+
+/// Zero-allocation stack-backed BFS for pentagon-safe `grid_disk` when `k <= 4` (max 61 cells).
+priv fn grid_disk_safe_small_into(origin: CellIndex, k: u32, mut out: [CellIndex]) -> u64 {
+    let dists: [u8; 64] = [0u8; 64]
+    out[0u64] = origin
+    dists[0u64] = 0u8
+    let head: u64 = 0u64
+    let tail: u64 = 1u64
+    let ku8: u8 = k.to_u8()
+
+    while head < tail {
+        let cell: CellIndex = out[head]
+        let dist: u8 = dists[head]
+        head = head + 1u64
+        if dist < ku8 {
+            let d_idx: u64 = 0u64
+            while d_idx < 6u64 {
+                if neighbor_rotations(cell, RING_DIRECTIONS[d_idx], 0u8) is .Some(pair) {
+                    let nb: CellIndex = pair.0
+                    let found: bool = false
+                    let s: u64 = 0u64
+                    while s < tail {
+                        if out[s] == nb {
+                            found = true
+                            break
+                        }
+                        s = s + 1u64
+                    }
+                    if !found {
+                        out[tail] = nb
+                        dists[tail] = dist + 1u8
+                        tail = tail + 1u64
+                    }
+                }
+                d_idx = d_idx + 1u64
+            }
+        }
+    }
+    tail
+}
+
+/// Zero-allocation stack-backed BFS for pentagon-safe `grid_disk_distances` when `k <= 4`.
+priv fn grid_disk_distances_safe_small_into(
+    origin: CellIndex,
+    k: u32,
+    mut out_cells: [CellIndex],
+    mut out_dists: [u32],
+) -> u64 {
+    out_cells[0u64] = origin
+    out_dists[0u64] = 0u32
+    let head: u64 = 0u64
+    let tail: u64 = 1u64
+
+    while head < tail {
+        let cell: CellIndex = out_cells[head]
+        let dist: u32 = out_dists[head]
+        head = head + 1u64
+        if dist < k {
+            let d_idx: u64 = 0u64
+            while d_idx < 6u64 {
+                if neighbor_rotations(cell, RING_DIRECTIONS[d_idx], 0u8) is .Some(pair) {
+                    let nb: CellIndex = pair.0
+                    let found: bool = false
+                    let s: u64 = 0u64
+                    while s < tail {
+                        if out_cells[s] == nb {
+                            found = true
+                            break
+                        }
+                        s = s + 1u64
+                    }
+                    if !found {
+                        out_cells[tail] = nb
+                        out_dists[tail] = dist + 1u32
+                        tail = tail + 1u64
+                    }
+                }
+                d_idx = d_idx + 1u64
+            }
+        }
+    }
+    tail
+}
+
+/// General pentagon-safe BFS producing `(CellIndex, distance)` for arbitrary `k`.
+pub fn CellIndex.grid_disk_distances_safe(origin: CellIndex, k: u32) -> Vec<(CellIndex, u32)> {
+    let cap: u64 = max_grid_disk_size(k)
+    let out: Vec<(CellIndex, u32)> = Vec.with_capacity<(CellIndex, u32)>(cap)
+    let seen: Set<u64> = Set.new<u64>()
+    let _ = seen.insert(origin.bits)
+    out.push((origin, 0u32))
+
+    let head: u64 = 0u64
+    while head < out.len() {
+        let pair: (CellIndex, u32) = out[head]
+        head = head + 1u64
+        if pair.1 < k {
+            let d_idx: u64 = 0u64
+            while d_idx < 6u64 {
+                if neighbor_rotations(pair.0, RING_DIRECTIONS[d_idx], 0u8) is .Some(nb) {
+                    if seen.insert(nb.0.bits) {
+                        out.push((nb.0, pair.1 + 1u32))
+                    }
+                }
+                d_idx = d_idx + 1u64
+            }
+        }
+    }
+    out
+}
+
+/// General pentagon-safe BFS producing all cells within grid distance `k`.
+pub fn CellIndex.grid_disk_safe(origin: CellIndex, k: u32) -> Vec<CellIndex> {
+    let pairs: Vec<(CellIndex, u32)> = origin.grid_disk_distances_safe(k)
+    let n: u64 = pairs.len()
+    let out: Vec<CellIndex> = Vec.with_capacity<CellIndex>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(pairs[i].0)
+        i = i + 1u64
+    }
+    out
+}
+
+/// Fill caller slice `out` (length >= `max_grid_disk_size(k)`) with all cells within grid distance `k`.
+/// Zero heap allocations on the fast path AND on pentagon-safe fallback for `k <= 4`!
+pub fn CellIndex.grid_disk_into(origin: CellIndex, k: u32, mut out: [CellIndex]) -> u64 fails { H3Error } {
+    let needed: u64 = max_grid_disk_size(k)
+    if out.len() < needed {
+        fail .BufferTooSmall { needed, available: out.len() }
+    }
+    if k == 0u32 {
+        out[0u64] = origin
+        return 1u64
+    }
+    if grid_disk_fast_into_opt(origin, k, mut out) is .Some(cnt) {
+        return cnt
+    }
+    if k <= 4u32 {
+        return grid_disk_safe_small_into(origin, k, mut out)
+    }
+    let safe: Vec<(CellIndex, u32)> = origin.grid_disk_distances_safe(k)
+    let n: u64 = safe.len()
+    let i: u64 = 0u64
+    while i < n {
+        out[i] = safe[i].0
+        i = i + 1u64
+    }
+    n
+}
+
+/// Fill caller slices with cells and their grid distances up to `k` (zero-alloc for fast path and `k <= 4`).
+pub fn CellIndex.grid_disk_distances_into(
+    origin: CellIndex,
+    k: u32,
+    mut out_cells: [CellIndex],
+    mut out_dists: [u32],
+) -> u64 fails { H3Error } {
+    let needed: u64 = max_grid_disk_size(k)
+    if out_cells.len() < needed {
+        fail .BufferTooSmall { needed, available: out_cells.len() }
+    }
+    if out_dists.len() < needed {
+        fail .BufferTooSmall { needed, available: out_dists.len() }
+    }
+    if k == 0u32 {
+        out_cells[0u64] = origin
+        out_dists[0u64] = 0u32
+        return 1u64
+    }
+    if grid_disk_distances_fast_into_opt(origin, k, mut out_cells, mut out_dists) is .Some(cnt) {
+        return cnt
+    }
+    if k <= 4u32 {
+        return grid_disk_distances_safe_small_into(origin, k, mut out_cells, mut out_dists)
+    }
+    let safe: Vec<(CellIndex, u32)> = origin.grid_disk_distances_safe(k)
+    let n: u64 = safe.len()
+    let i: u64 = 0u64
+    while i < n {
+        out_cells[i] = safe[i].0
+        out_dists[i] = safe[i].1
+        i = i + 1u64
+    }
+    n
+}
+
+/// All cells within grid distance `k` (fast spiral with automatic pentagon-safe BFS fallback).
+pub fn CellIndex.grid_disk(origin: CellIndex, k: u32) -> Vec<CellIndex> {
+    let max_sz: u64 = max_grid_disk_size(k)
+    let out: Vec<CellIndex> = Vec.filled<CellIndex>(max_sz, origin)
+    let cnt: u64 = origin.grid_disk_into(k, mut out.items.slice_mut(0u64, max_sz)) ?? 0u64
+    out.truncate(cnt)
+    out
+}
+
+/// All `(CellIndex, distance)` pairs within grid distance `k`.
+pub fn CellIndex.grid_disk_distances(origin: CellIndex, k: u32) -> Vec<(CellIndex, u32)> {
+    if k == 0u32 {
+        let v: Vec<(CellIndex, u32)> = Vec.with_capacity<(CellIndex, u32)>(1u64)
+        v.push((origin, 0u32))
+        return v
+    }
+    let max_sz: u64 = max_grid_disk_size(k)
+    let cells: Vec<CellIndex> = Vec.filled<CellIndex>(max_sz, origin)
+    let dists: Vec<u32> = Vec.filled<u32>(max_sz, 0u32)
+    let cnt: u64 = origin.grid_disk_distances_into(
+        k,
+        mut cells.items.slice_mut(0u64, max_sz),
+        mut dists.items.slice_mut(0u64, max_sz),
+    ) ?? 0u64
+    let out: Vec<(CellIndex, u32)> = Vec.with_capacity<(CellIndex, u32)>(cnt)
+    let i: u64 = 0u64
+    while i < cnt {
+        out.push((cells[i], dists[i]))
+        i = i + 1u64
+    }
+    out
+}
+
+/// Fast hollow ring traversal directly into `out`. Returns `.None` if pentagon or distortion encountered.
+priv fn grid_ring_fast_into_opt(origin: CellIndex, k: u32, mut out: [CellIndex]) -> Option<u64> {
+    if k == 0u32 {
+        out[0u64] = origin
+        return .Some(1u64)
+    }
+    if origin.is_pentagon() {
+        return .None
+    }
+    let cur: CellIndex = origin
+    let rots: u8 = 0u8
+    let step: u32 = 0u32
+    while step < k {
+        let next: Option<(CellIndex, u8)> = neighbor_rotations(cur, DIR_I, rots)
+        let .Some(p) = next else { return .None }
+        cur = p.0
+        rots = p.1
+        if cur.is_pentagon() {
+            return .None
+        }
+        step = step + 1u32
+    }
+
+    let start_cell: CellIndex = cur
+    let w: u64 = 0u64
+    let side: u64 = 0u64
+    while side < 6u64 {
+        let side_dir: u8 = RING_DIRECTIONS[side]
+        let pos: u32 = 0u32
+        while pos < k {
+            out[w] = cur
+            w = w + 1u64
+            let next: Option<(CellIndex, u8)> = neighbor_rotations(cur, side_dir, rots)
+            let .Some(p) = next else { return .None }
+            cur = p.0
+            rots = p.1
+            if cur.is_pentagon() {
+                return .None
+            }
+            pos = pos + 1u32
+        }
+        side = side + 1u64
+    }
+
+    if cur != start_cell {
+        return .None
+    }
+    .Some(w)
+}
+
+/// Fill caller slice `out` (length >= `max_grid_ring_size(k)`) with the hollow ring of cells at exact distance `k`.
+pub fn CellIndex.grid_ring_into(origin: CellIndex, k: u32, mut out: [CellIndex]) -> u64 fails { H3Error } {
+    let needed: u64 = max_grid_ring_size(k)
+    if out.len() < needed {
+        fail .BufferTooSmall { needed, available: out.len() }
+    }
+    if grid_ring_fast_into_opt(origin, k, mut out) is .Some(cnt) {
+        return cnt
+    }
+    if k <= 4u32 {
+        let tmp_cells: [CellIndex; 64] = [origin; 64]
+        let tmp_dists: [u32; 64] = [0u32; 64]
+        let total: u64 = grid_disk_distances_safe_small_into(origin, k, mut tmp_cells, mut tmp_dists)
+        let w: u64 = 0u64
+        let i: u64 = 0u64
+        while i < total {
+            if tmp_dists[i] == k {
+                out[w] = tmp_cells[i]
+                w = w + 1u64
+            }
+            i = i + 1u64
+        }
+        return w
+    }
+    let safe: Vec<(CellIndex, u32)> = origin.grid_disk_distances_safe(k)
+    let w: u64 = 0u64
+    let i: u64 = 0u64
+    let n: u64 = safe.len()
+    while i < n {
+        if safe[i].1 == k {
+            out[w] = safe[i].0
+            w = w + 1u64
+        }
+        i = i + 1u64
+    }
+    w
+}
+
+/// Hollow ring of cells at exact grid distance `k` (fast spiral with automatic pentagon-safe fallback).
+pub fn CellIndex.grid_ring(origin: CellIndex, k: u32) -> Vec<CellIndex> {
+    let max_sz: u64 = max_grid_ring_size(k)
+    let out: Vec<CellIndex> = Vec.filled<CellIndex>(max_sz, origin)
+    let cnt: u64 = origin.grid_ring_into(k, mut out.items.slice_mut(0u64, max_sz)) ?? 0u64
+    out.truncate(cnt)
+    out
+}
+
+/// Return `true` if `origin` and `other` are direct grid neighbors (distance 1).
+/// Fails `H3Error.ResolutionMismatch` if resolutions differ. Zero heap allocations.
+pub fn CellIndex.is_neighbor_with(origin: CellIndex, other: CellIndex) -> bool fails { H3Error } {
+    if origin == other {
+        return false
+    }
+    let cur_res: u8 = bits_get_res(origin.bits)
+    let idx_res: u8 = bits_get_res(other.bits)
+    if cur_res != idx_res {
+        fail .ResolutionMismatch { expected: cur_res, got: idx_res }
+    }
+
+    // Fast path: siblings sharing the same parent.
+    if cur_res > 0u8 {
+        let p_res: Resolution = res_unchecked(cur_res - 1u8)
+        let p1: CellIndex = origin.parent(p_res) ?? origin
+        let p2: CellIndex = other.parent(p_res) ?? other
+        if p1 == p2 {
+            let d1: u8 = bits_get_dir(origin.bits, cur_res)
+            let d2: u8 = bits_get_dir(other.bits, idx_res)
+            if d1 == DIR_CENTER || d2 == DIR_CENTER {
+                return true
+            }
+            if NEIGHBOR_SET_CW[d1.to_u64()] == d2 || NEIGHBOR_SET_CCW[d1.to_u64()] == d2 {
+                return true
+            }
+        }
+    }
+
+    // General zero-alloc check via 1-ring.
+    let buf: [CellIndex; 7] = [origin; 7]
+    let cnt: u64 = origin.grid_disk_into(1u32, mut buf) ?? 0u64
+    let i: u64 = 1u64
+    while i < cnt {
+        if buf[i] == other {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+// --- Local IJ Coordinates, Grid Distance & Grid Path ---
+
+@inline
+priv fn validate_unfold_direction(origin_dir: u8, index_dir: u8) -> () fails { H3Error } {
+    let offset: u64 = origin_dir.to_u64() * 7u64 + index_dir.to_u64()
+    if (FAILED_DIRECTIONS & (1u64 << offset)) != 0u64 {
+        fail .PentagonDistortion
+    }
+}
+
+/// Internal local IJK coordinates anchored by `origin`.
+priv fn CellIndex.to_local_ijk(index_in: CellIndex, origin: CellIndex) -> LocalIJK fails { H3Error } {
+    let origin_res: u8 = bits_get_res(origin.bits)
+    let index_res: u8 = bits_get_res(index_in.bits)
+    if origin_res != index_res {
+        fail .ResolutionMismatch { expected: origin_res, got: index_res }
+    }
+
+    let index: CellIndex = index_in
+    let origin_bc: BaseCell = origin.base_cell()
+    let bc: BaseCell = index.base_cell()
+
+    let dir: u8 = DIR_CENTER
+    let rev_dir: u8 = DIR_CENTER
+    if origin_bc != bc {
+        let opt_d: Option<u8> = bc_direction_to(origin_bc, bc)
+        let .Some(found_d) = opt_d else { fail .HexGrid }
+        dir = found_d
+        rev_dir = bc_direction_to(bc, origin_bc) ?? DIR_CENTER
+    }
+
+    let origin_on_pent: bool = origin_bc.is_pentagon()
+    let index_on_pent: bool = bc.is_pentagon()
+
+    if dir != DIR_CENTER {
+        let bc_rots: u8 = bc_neighbor_rotation(origin_bc, dir)
+        if index_on_pent {
+            let acc: u64 = index.bits
+            let k: u8 = 0u8
+            while k < bc_rots {
+                rev_dir = if rev_dir == DIR_IK {
+                    dir_rot60_cw(rev_dir, 2u8)
+                } else {
+                    dir_rot60_cw_once(rev_dir)
+                }
+                acc = bits_pentagon_rotate60_cw(acc)
+                k = k + 1u8
+            }
+            index = CellIndex { bits: acc }
+        } else {
+            rev_dir = dir_rot60_cw(rev_dir, bc_rots)
+            index = CellIndex { bits: bits_rotate60_cw(index.bits, bc_rots) }
+        }
+    }
+
+    // Base cell 2 has IJK (0, 0, 0), giving pure base-cell-relative IJK coordinates.
+    let (fijk_rel, _) = faceijk_from_bits(index.bits, index_res, 2u8)
+    let ijk: CoordIJK = fijk_rel.coord
+
+    if dir != DIR_CENTER {
+        let pent_rots: u8 = 0u8
+        let dir_rots: u8 = 0u8
+        if origin_on_pent {
+            let lead: u8 = bits_first_axe(origin.bits)
+            validate_unfold_direction(lead, dir)?
+            let r: u8 = PENTAGON_ROTATIONS[lead.to_u64() * 7u64 + dir.to_u64()]
+            pent_rots = r
+            dir_rots = r
+        } else if index_on_pent {
+            let lead: u8 = bits_first_axe(index.bits)
+            validate_unfold_direction(lead, rev_dir)?
+            pent_rots = PENTAGON_ROTATIONS[rev_dir.to_u64() * 7u64 + lead.to_u64()]
+            dir_rots = 0u8
+        }
+
+        let k1: u8 = 0u8
+        while k1 < pent_rots {
+            ijk = ijk_rotate60_cw(ijk)
+            k1 = k1 + 1u8
+        }
+
+        let offset: CoordIJK = ijk_neighbor(CoordIJK { i: 0i32, j: 0i32, k: 0i32 }, dir)
+        let r: u8 = origin_res
+        while r >= 1u8 {
+            offset = if (r & 1u8) == 1u8 {
+                ijk_normalize(ijk_down_ap7_ccw(offset))
+            } else {
+                ijk_normalize(ijk_down_ap7_cw(offset))
+            }
+            r = r - 1u8
+        }
+
+        let k2: u8 = 0u8
+        while k2 < dir_rots {
+            offset = ijk_rotate60_cw(offset)
+            k2 = k2 + 1u8
+        }
+
+        ijk = ijk_normalize(ijk_add(ijk, offset))
+    } else if origin_on_pent && index_on_pent {
+        let o_lead: u8 = bits_first_axe(origin.bits)
+        let i_lead: u8 = bits_first_axe(index.bits)
+        validate_unfold_direction(o_lead, i_lead)?
+        let rots: u8 = PENTAGON_ROTATIONS[o_lead.to_u64() * 7u64 + i_lead.to_u64()]
+        let k: u8 = 0u8
+        while k < rots {
+            ijk = ijk_rotate60_cw(ijk)
+            k = k + 1u8
+        }
+    }
+
+    LocalIJK { anchor: origin, coord: ijk }
+}
+
+/// Convert local IJK coordinates back into a `CellIndex`.
+priv fn cell_from_local_ijk(value: LocalIJK) -> CellIndex fails { H3Error } {
+    let res: u8 = bits_get_res(value.anchor.bits)
+    let origin_bc: BaseCell = value.anchor.base_cell()
+    let origin_on_pent: bool = origin_bc.is_pentagon()
+    let bits: u64 = bits_set_res(DEFAULT_CELL_INDEX, res)
+
+    if res == 0u8 {
+        let dir0: u8 = ijk_to_dir(value.coord)?
+        let opt_bc: Option<BaseCell> = bc_neighbor(origin_bc, dir0)
+        let .Some(new_bc) = opt_bc else { fail .PentagonDistortion }
+        return CellIndex { bits: bits_set_base_cell(bits, new_bc.value) }
+    }
+
+    // Checked reverse aperture-7 traversal from finest resolution up to 1.
+    let ijk: CoordIJK = value.coord
+    let r: u8 = res
+    while r >= 1u8 {
+        let last_ijk: CoordIJK = ijk
+        let last_center: CoordIJK = if (r & 1u8) == 1u8 {
+            ijk = ijk_checked_up_ap7_ccw(ijk)?
+            ijk_normalize(ijk_down_ap7_ccw(ijk))
+        } else {
+            ijk = ijk_checked_up_ap7_cw(ijk)?
+            ijk_normalize(ijk_down_ap7_cw(ijk))
+        }
+        let diff: CoordIJK = ijk_normalize(ijk_sub(last_ijk, last_center))
+        let d: u8 = ijk_to_dir(diff)?
+        bits = bits_set_dir(bits, d, r)
+        r = r - 1u8
+    }
+
+    let dir: u8 = ijk_to_dir(ijk)?
+    let opt_bc: Option<BaseCell> = bc_neighbor(origin_bc, dir)
+    let index_on_pent: bool = if opt_bc is .Some(b) { b.is_pentagon() } else { false }
+
+    if dir != DIR_CENTER {
+        let pent_rots: u8 = 0u8
+        if origin_on_pent {
+            let lead: u8 = bits_first_axe(value.anchor.bits)
+            pent_rots = PENTAGON_ROTATIONS_REVERSE[lead.to_u64() * 7u64 + dir.to_u64()]
+            if pent_rots == 255u8 {
+                fail .PentagonDistortion
+            }
+            dir = dir_rot60_ccw(dir, pent_rots)
+            let opt_fixed: Option<BaseCell> = bc_neighbor(origin_bc, dir)
+            let .Some(fixed_bc) = opt_fixed else { fail .PentagonDistortion }
+            opt_bc = .Some(fixed_bc)
+        }
+
+        let .Some(fixed_bc) = opt_bc else { fail .HexGrid }
+        let bc_rots: u8 = bc_neighbor_rotation(origin_bc, dir)
+
+        if index_on_pent {
+            let rev_dir: u8 = bc_direction_to(fixed_bc, origin_bc) ?? fail .HexGrid
+            bits = bits_rotate60_ccw(bits, bc_rots)
+            let lead: u8 = bits_first_axe(bits)
+            let p_rots: u8 = if bc_is_polar_pentagon(fixed_bc) {
+                PENTAGON_ROTATIONS_REVERSE_POLAR[rev_dir.to_u64() * 7u64 + lead.to_u64()]
+            } else {
+                PENTAGON_ROTATIONS_REVERSE_NONPOLAR[rev_dir.to_u64() * 7u64 + lead.to_u64()]
+            }
+            if p_rots == 255u8 {
+                fail .PentagonDistortion
+            }
+            let k: u8 = 0u8
+            while k < p_rots {
+                bits = bits_pentagon_rotate60_ccw(bits)
+                k = k + 1u8
+            }
+        } else {
+            bits = bits_rotate60_ccw(bits, pent_rots + bc_rots)
+        }
+    } else if origin_on_pent && index_on_pent {
+        let o_lead: u8 = bits_first_axe(value.anchor.bits)
+        let i_lead: u8 = bits_first_axe(bits)
+        let rots: u8 = PENTAGON_ROTATIONS_REVERSE[o_lead.to_u64() * 7u64 + i_lead.to_u64()]
+        if rots == 255u8 {
+            fail .PentagonDistortion
+        }
+        bits = bits_rotate60_ccw(bits, rots)
+    }
+
+    if index_on_pent && bits_first_axe(bits) == DIR_K {
+        fail .PentagonDistortion
+    }
+
+    let .Some(final_bc) = opt_bc else { fail .HexGrid }
+    CellIndex { bits: bits_set_base_cell(bits, final_bc.value) }
+}
+
+/// Convert `cell` into `LocalIJ` coordinates anchored at `origin` (zero heap allocations).
+pub fn CellIndex.to_local_ij(cell: CellIndex, origin: CellIndex) -> LocalIJ fails { H3Error } {
+    let lijk: LocalIJK = cell.to_local_ijk(origin)?
+    LocalIJ { anchor: lijk.anchor, coord: ijk_to_ij(lijk.coord) }
+}
+
+/// Convert `LocalIJ` coordinates back into a `CellIndex` (zero heap allocations).
+pub fn CellIndex.from_local_ij(local_ij: LocalIJ) -> CellIndex fails { H3Error } {
+    let coord: CoordIJK = ijk_from_ij(local_ij.coord)?
+    cell_from_local_ijk(LocalIJK { anchor: local_ij.anchor, coord })?
+}
+
+/// Shortest grid distance between `origin` and `other` at the same resolution (zero heap allocations).
+pub fn CellIndex.grid_distance(origin: CellIndex, other: CellIndex) -> i32 fails { H3Error } {
+    let src: LocalIJK = origin.to_local_ijk(origin)?
+    let dst: LocalIJK = other.to_local_ijk(origin)?
+    ijk_distance(src.coord, dst.coord)
+}
+
+/// Number of cells along a grid line between `origin` and `other` (`grid_distance + 1`).
+pub fn CellIndex.grid_path_cells_size(origin: CellIndex, other: CellIndex) -> i32 fails { H3Error } {
+    origin.grid_distance(other)? + 1i32
+}
+
+priv fn grid_path_one_way(start: CellIndex, end_cell: CellIndex) -> Vec<CellIndex> fails { H3Error } {
+    let src: LocalIJK = start.to_local_ijk(start)?
+    let dst: LocalIJK = end_cell.to_local_ijk(start)?
+    let dist: i32 = ijk_distance(src.coord, dst.coord)
+    let start_cube: CoordCube = ijk_to_cube(src.coord)
+    let end_cube: CoordCube = ijk_to_cube(dst.coord)
+
+    let inv_d: f64 = if dist == 0i32 { 0.0 } else { 1.0 / dist.to_f64() }
+    let i_step: f64 = (end_cube.i - start_cube.i).to_f64() * inv_d
+    let j_step: f64 = (end_cube.j - start_cube.j).to_f64() * inv_d
+    let k_step: f64 = (end_cube.k - start_cube.k).to_f64() * inv_d
+
+    let out: Vec<CellIndex> = Vec.with_capacity<CellIndex>((dist + 1i32).to_u64())
+    let n: i32 = 0i32
+    while n <= dist {
+        let nf: f64 = n.to_f64()
+        let cube: CoordCube = cube_translate(start_cube, i_step * nf, j_step * nf, k_step * nf)
+        let cell: CellIndex = cell_from_local_ijk(LocalIJK { anchor: start, coord: cube_to_ijk(cube) })?
+        out.push(cell)
+        n = n + 1i32
+    }
+    out
+}
+
+/// Line of contiguous cells from `start` to `end_cell` (inclusive), matching H3 `gridPathCells`.
+pub fn CellIndex.grid_path_cells(start: CellIndex, end_cell: CellIndex) -> Vec<CellIndex> fails { H3Error } {
+    let fwd: Result<Vec<CellIndex>, H3Error> = try grid_path_one_way(start, end_cell)
+    if fwd is .Ok(path) {
+        return path
+    }
+    let rev: Vec<CellIndex> = grid_path_one_way(end_cell, start)?
+    let n: u64 = rev.len()
+    let out: Vec<CellIndex> = Vec.with_capacity<CellIndex>(n)
+    let i: u64 = n
+    while i > 0u64 {
+        i = i - 1u64
+        out.push(rev[i])
+    }
+    out
+}

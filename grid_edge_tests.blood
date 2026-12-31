@@ -1,0 +1,376 @@
+/// Tests for grid traversal (`grid_disk`, `grid_ring`, `grid_distance`, `grid_path_cells`,
+/// `to_local_ij`, `from_local_ij`, `is_neighbor_with`), Class III boundary distortion,
+/// directed edges (mode 2), and canonical vertices (mode 4).
+namespace h3_hex
+
+test "grid_disk fast vs safe exact set equality on hexagons and all 12 pentagons" {
+    // Hexagons across resolutions including Class II and Class III and face-border cells
+    let hexes: [u64; 5] = [
+        0x8001fffffffffffu64,
+        0x811fbffffffffffu64,
+        0x85283473fffffffu64,
+        0x8928308280fffffu64,
+        0x8a1fb46622dffffu64,
+    ]
+    let i: u64 = 0u64
+    while i < 5u64 {
+        let c: CellIndex = CellIndex.from_u64(hexes[i])?
+        let k: u32 = 0u32
+        while k <= 3u32 {
+            let d_fast: Vec<CellIndex> = c.grid_disk(k)
+            let d_safe: Vec<CellIndex> = c.grid_disk_safe(k)
+            d_fast.sort()
+            d_safe.sort()
+            assert d_fast == d_safe
+            if i >= 2u64 {
+                assert d_fast.len() == max_grid_disk_size(k)
+            }
+            k = k + 1u32
+        }
+        i = i + 1u64
+    }
+
+    // All 12 pentagons at res 2 and res 5: exact disk sizes 1, 6, 16, 31
+    let r2: Resolution = Resolution.from_u8(2u8)?
+    let pents2: Vec<CellIndex> = r2.pentagons()
+    let expected_pent_sizes: [u64; 4] = [1u64, 6u64, 16u64, 31u64]
+    let p: u64 = 0u64
+    while p < 12u64 {
+        let pent: CellIndex = pents2[p]
+        let k: u32 = 0u32
+        while k <= 3u32 {
+            let d: Vec<CellIndex> = pent.grid_disk(k)
+            let ds: Vec<CellIndex> = pent.grid_disk_safe(k)
+            d.sort()
+            ds.sort()
+            assert d == ds
+            assert d.len() == expected_pent_sizes[k.to_u64()]
+            k = k + 1u32
+        }
+        // Also test k=5 (triggers heap BFS fallback > stack threshold 4)
+        let d5: Vec<CellIndex> = pent.grid_disk(5u32)
+        assert d5.len() == 76u64 // 1 + 5*(1+2+3+4+5) = 76
+        p = p + 1u64
+    }
+}
+
+test "grid_ring matches exact distance-k slice on hexagons and pentagons" {
+    let hex_c: CellIndex = CellIndex.from_u64(0x8928308280fffffu64)?
+    let pent_c: CellIndex = CellIndex.from_u64(0x85080003fffffffu64)?
+    assert pent_c.is_pentagon()
+
+    let k: u32 = 0u32
+    while k <= 3u32 {
+        let hr: Vec<CellIndex> = hex_c.grid_ring(k)
+        assert hr.len() == max_grid_ring_size(k)
+        let hd: Vec<(CellIndex, u32)> = hex_c.grid_disk_distances(k)
+        let hr_exp: Vec<CellIndex> = Vec.new<CellIndex>()
+        let j: u64 = 0u64
+        while j < hd.len() {
+            if hd[j].1 == k {
+                hr_exp.push(hd[j].0)
+            }
+            j = j + 1u64
+        }
+        hr.sort()
+        hr_exp.sort()
+        assert hr == hr_exp
+
+        let pr: Vec<CellIndex> = pent_c.grid_ring(k)
+        let exp_pr_len: u64 = if k == 0u32 { 1u64 } else { 5u64 * k.to_u64() }
+        assert pr.len() == exp_pr_len
+        k = k + 1u32
+    }
+}
+
+test "grid_distance, LocalIJ round-trip, is_neighbor_with, and grid_path_cells" {
+    let src: CellIndex = CellIndex.from_u64(0x8a1fb46622dffffu64)?
+    let nb: CellIndex = CellIndex.from_u64(0x8a1fb46622d7fffu64)?
+    let far_nb: CellIndex = CellIndex.from_u64(0x8a1fb4644937fffu64)?
+
+    assert src.is_neighbor_with(nb)?
+    assert nb.is_neighbor_with(src)?
+    assert !src.is_neighbor_with(src)?
+    assert !src.is_neighbor_with(far_nb)?
+    assert src.grid_distance(src)? == 0i32
+    assert src.grid_distance(nb)? == 1i32
+    assert src.grid_path_cells_size(nb)? == 2i32
+
+    // Resolution mismatch fails cleanly
+    let parent_c: CellIndex = src.parent(Resolution.from_u8(5u8)?) ?? src
+    let mismatch_nb: Result<bool, H3Error> = try src.is_neighbor_with(parent_c)
+    assert mismatch_nb.is_err()
+    let mismatch_dist: Result<i32, H3Error> = try src.grid_distance(parent_c)
+    assert mismatch_dist.is_err()
+
+    // Upstream grid_path_tests.rs vector: 0x85002c27fffffff -> 0x85015337fffffff has 9 cells
+    let p_start: CellIndex = CellIndex.from_u64(0x85002c27fffffffu64)?
+    let p_end: CellIndex = CellIndex.from_u64(0x85015337fffffffu64)?
+    let path: Vec<CellIndex> = p_start.grid_path_cells(p_end)?
+    assert path.len() == 9u64
+    assert path[0u64] == p_start
+    assert path[8u64] == p_end
+    let step: u64 = 0u64
+    while step + 1u64 < path.len() {
+        assert path[step].is_neighbor_with(path[step + 1u64])?
+        step = step + 1u64
+    }
+
+    // LocalIJ round-trip and grid_distance across full disk(3) on both hex and pentagon
+    let anchors: [u64; 3] = [
+        0x823147fffffffffu64,
+        0x85080003fffffffu64, // pentagon
+        0x8928308280fffffu64,
+    ]
+    let a: u64 = 0u64
+    while a < 3u64 {
+        let anchor: CellIndex = CellIndex.from_u64(anchors[a])?
+        let pairs: Vec<(CellIndex, u32)> = anchor.grid_disk_distances(3u32)
+        let j: u64 = 0u64
+        while j < pairs.len() {
+            let target: CellIndex = pairs[j].0
+            let bfs_d: i32 = pairs[j].1.to_i32()
+            let lij_res: Result<LocalIJ, H3Error> = try target.to_local_ij(anchor)
+            if lij_res is .Ok(lij) {
+                let rt: CellIndex = CellIndex.from_local_ij(lij)?
+                assert rt == target
+                let gd: i32 = anchor.grid_distance(target)?
+                assert gd == bfs_d
+            }
+            if bfs_d == 1i32 {
+                assert anchor.is_neighbor_with(target)?
+            } else {
+                assert !anchor.is_neighbor_with(target)?
+            }
+            j = j + 1u64
+        }
+        a = a + 1u64
+    }
+}
+
+test "DirectedEdgeIndex parity (upstream edge.rs, edge_tests.rs, directed_edge_to_cells.rs)" {
+    // Upstream doc-test: 0x13a194e699ab7fff
+    let e: DirectedEdgeIndex = DirectedEdgeIndex.from_u64(0x13a194e699ab7fffu64)?
+    assert is_valid_directed_edge(0x13a194e699ab7fffu64)
+    assert is_valid_index(0x13a194e699ab7fffu64)
+    assert e.edge_num() == 3u8
+    let orig: CellIndex = CellIndex.from_u64(0x8a194e699ab7fffu64)?
+    let dest: CellIndex = CellIndex.from_u64(0x8a194e699a97fffu64)?
+    assert e.origin() == orig
+    assert e.destination() == dest
+    let (co, cd) = e.cells()
+    assert co == orig && cd == dest
+    assert orig.edge_to(dest) == .Some(e)
+    assert e.reverse().reverse() == e
+    assert e.reverse().origin() == dest
+    assert e.reverse().destination() == orig
+
+    // Exact geodesic edge length parity with h3o doc-test
+    assert (e.length_rads() - 1.1795418098325597e-5).abs() < 1.0e-11
+    assert (e.length_km() - 0.07514869340636812).abs() < 1.0e-11
+    assert (e.length_m() - 75.14869340636812).abs() < 1.0e-8
+
+    // Hex edge_to doc-test: 0x8a1fb46622dffff -> 0x8a1fb46622d7fff = 0x16a1fb46622dffff
+    let s1: CellIndex = CellIndex.from_u64(0x8a1fb46622dffffu64)?
+    let d1: CellIndex = CellIndex.from_u64(0x8a1fb46622d7fffu64)?
+    let e1: DirectedEdgeIndex = s1.edge_to(d1) ?? e
+    assert e1.to_u64() == 0x16a1fb46622dffffu64
+    assert e1.to_hex() == "16a1fb46622dffff"
+    assert DirectedEdgeIndex.from_hex("16a1fb46622dffff")? == e1
+
+    // All 6 hexagon edges & all 5 pentagon edges
+    let hex_edges: Vec<DirectedEdgeIndex> = s1.edges()
+    assert hex_edges.len() == 6u64
+    let i: u64 = 0u64
+    while i < 6u64 {
+        assert is_valid_directed_edge(hex_edges[i].to_u64())
+        assert hex_edges[i].origin() == s1
+        assert s1.is_neighbor_with(hex_edges[i].destination())?
+        assert hex_edges[i].boundary().len() >= 2u64
+        i = i + 1u64
+    }
+
+    // Pentagon edge (upstream directed_edge_to_cells.rs)
+    let pe: DirectedEdgeIndex = DirectedEdgeIndex.from_u64(0x1370800000ffffffu64)?
+    let po: CellIndex = pe.origin()
+    assert po.is_pentagon()
+    assert po.edges().len() == 5u64
+    // Edge 1 on a pentagon must be rejected
+    let bad_pent_edge: u64 = bits_set_edge(bits_set_mode(po.bits, MODE_DIRECTED_EDGE), 1u8)
+    assert !is_valid_directed_edge(bad_pent_edge)
+    assert !is_valid_directed_edge(0u64)
+
+    // Ordering tests from upstream edge_tests.rs
+    let eo1: DirectedEdgeIndex = DirectedEdgeIndex.from_u64(0x13a194e699ab7fffu64)?
+    let eo2: DirectedEdgeIndex = DirectedEdgeIndex.from_u64(0x139194e69d4fffffu64)?
+    assert eo1 < eo2
+    let ee1: DirectedEdgeIndex = DirectedEdgeIndex.from_u64(0x139194e69d4fffffu64)?
+    let ee2: DirectedEdgeIndex = DirectedEdgeIndex.from_u64(0x159194e69d4fffffu64)?
+    assert ee1 < ee2
+}
+
+test "VertexIndex parity (upstream vertex.rs, vertex_tests.rs, cell.rs)" {
+    // Upstream doc-test: 0x8a1fb46622dffff vertex(3) == 0x25a1fb464492ffff
+    let idx: CellIndex = CellIndex.from_u64(0x8a1fb46622dffffu64)?
+    let v3: VertexIndex = idx.vertex(3u8) ?? VertexIndex { bits: 0u64 }
+    assert v3.to_u64() == 0x25a1fb464492ffffu64
+    assert is_valid_vertex(0x25a1fb464492ffffu64)
+    assert is_valid_index(0x25a1fb464492ffffu64)
+    assert VertexIndex.from_u64(0x25a1fb464492ffffu64)? == v3
+    assert !is_valid_vertex(0u64)
+
+    // Upstream doc-test: 0x2222597fffffffff -> vertex 2, owner 0x822597fffffffff
+    let v2: VertexIndex = VertexIndex.from_u64(0x2222597fffffffffu64)?
+    assert v2.vertex_num() == 2u8
+    assert v2.owner() == CellIndex.from_u64(0x822597fffffffffu64)?
+
+    // Hexagon has 6 valid canonical vertices matching boundary points; pentagon has 5
+    let vs: Vec<VertexIndex> = idx.vertexes()
+    assert vs.len() == 6u64
+    let bnd: Boundary = idx.boundary()
+    let i: u64 = 0u64
+    while i < 6u64 {
+        assert is_valid_vertex(vs[i].to_u64())
+        let vll: LatLng = vs[i].to_latlng()
+        let bll: LatLng = bnd.get(i) ?? vll
+        assert vll.approx_eq(bll)
+        i = i + 1u64
+    }
+
+    // DirectedEdgeIndex.vertexes() produces 2 distinct canonical vertices
+    let e: DirectedEdgeIndex = DirectedEdgeIndex.from_u64(0x13a194e699ab7fffu64)?
+    let (ev0, ev1) = e.vertexes()
+    assert ev0 != ev1
+    assert is_valid_vertex(ev0.to_u64())
+    assert is_valid_vertex(ev1.to_u64())
+}
+
+test "Class III edge-crossing distortion boundaries (upstream cell_to_boundary.rs regressions)" {
+    let reg_cells: [u64; 10] = [
+        0x894cc5349b7ffffu64,
+        0x894cc534d97ffffu64,
+        0x894cc53682bffffu64,
+        0x894cc536b17ffffu64,
+        0x894cc53688bffffu64,
+        0x894cead92cbffffu64,
+        0x894cc536537ffffu64,
+        0x894cc5acbabffffu64,
+        0x894cc536597ffffu64,
+        0x87dc6d364ffffffu64,
+    ]
+    let i: u64 = 0u64
+    while i < 10u64 {
+        let c: CellIndex = CellIndex.from_u64(reg_cells[i])?
+        let b: Boundary = c.boundary()
+        assert b.len() >= 6u64 && b.len() <= 10u64
+        assert c.area_km2() > 0.0
+        let k: u64 = 0u64
+        while k < b.len() {
+            let pt: LatLng = b.get(k) ?? LatLng { lat: 0.0, lng: 0.0 }
+            assert pt.lat.is_finite() && pt.lng.is_finite()
+            k = k + 1u64
+        }
+        i = i + 1u64
+    }
+}
+
+test "exhaustive all 122 base cells: Earth total spherical area, centroids, edges, and grid_disk(0..=2)" {
+    let r0: Resolution = Resolution.from_u8(0u8)?
+    let bases: Vec<CellIndex> = CellIndex.base_cells()
+    assert bases.len() == 122u64
+
+    let total_area_rads2: f64 = 0.0
+    let pent_count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 122u64 {
+        let bc: CellIndex = bases[i]
+        assert is_valid_cell(bc.to_u64())
+        let ctr: LatLng = bc.to_latlng()
+        assert ctr.to_cell(r0) == bc
+
+        let a_rads2: f64 = bc.area_rads2()
+        assert a_rads2 > 0.0
+        total_area_rads2 = total_area_rads2 + a_rads2
+
+        let edges: Vec<DirectedEdgeIndex> = bc.edges()
+        if bc.is_pentagon() {
+            pent_count = pent_count + 1u64
+            assert edges.len() == 5u64
+        } else {
+            assert edges.len() == 6u64
+        }
+        let ei: u64 = 0u64
+        while ei < edges.len() {
+            assert edges[ei].reverse().reverse() == edges[ei]
+            ei = ei + 1u64
+        }
+
+        // Fast vs safe grid_disk parity for k = 1, 2 on every single base cell
+        let k: u32 = 1u32
+        while k <= 2u32 {
+            let df: Vec<CellIndex> = bc.grid_disk(k)
+            let ds: Vec<CellIndex> = bc.grid_disk_safe(k)
+            df.sort()
+            ds.sort()
+            assert df == ds
+            k = k + 1u32
+        }
+        i = i + 1u64
+    }
+
+    assert pent_count == 12u64
+    // Sum of all 122 res-0 spherical cell areas must cover the entire unit sphere (4 * pi steradians)!
+    let four_pi: f64 = 4.0 * std.f64.PI
+    assert (total_area_rads2 - four_pi).abs() < 1.0e-10
+}
+
+test "exact poles, face centers, antimeridian, and wrapped longitudes across res 0..=15" {
+    let extremes: [(f64, f64); 7] = [
+        (90.0, 0.0),
+        (-90.0, 0.0),
+        (0.0, 0.0),
+        (0.0, 180.0),
+        (0.0, -180.0),
+        (37.7749, 237.5806), // -122.4194 + 360
+        (-23.5505, -406.6333), // -46.6333 - 360
+    ]
+    let e: u64 = 0u64
+    while e < 7u64 {
+        let ll: LatLng = LatLng.from_degrees(extremes[e].0, extremes[e].1)?
+        let r: u8 = 0u8
+        while r <= 15u8 {
+            let res: Resolution = Resolution.from_u8(r)?
+            let c: CellIndex = ll.to_cell(res)
+            assert is_valid_cell(c.to_u64())
+            assert c.to_latlng().to_cell(res) == c
+            r = r + 1u8
+        }
+        e = e + 1u64
+    }
+
+    // Wrapped longitude must produce exact same cell as canonical longitude
+    let sf_a: CellIndex = latlng_to_cell(37.7749, -122.4194, 10u8)?
+    let sf_b: CellIndex = latlng_to_cell(37.7749, 237.5806, 10u8)?
+    assert sf_a == sf_b
+
+    // All 20 exact icosahedron face centers map to valid cells at all 16 resolutions
+    let f: u64 = 0u64
+    while f < 20u64 {
+        let fc_ll: LatLng = vec3d_to_latlng(Vec3d { x: FACE_CENTER_X[f], y: FACE_CENTER_Y[f], z: FACE_CENTER_Z[f] })
+        let r: u8 = 0u8
+        while r <= 15u8 {
+            let res: Resolution = Resolution.from_u8(r)?
+            let c: CellIndex = fc_ll.to_cell(res)
+            assert is_valid_cell(c.to_u64())
+            assert c.to_latlng().to_cell(res) == c
+            r = r + 1u8
+        }
+        f = f + 1u64
+    }
+
+    // LocalIJ extreme overflow inputs fail cleanly without trapping
+    let origin: CellIndex = CellIndex.from_u64(0x8a1fb46622dffffu64)?
+    let ov1: Result<CellIndex, H3Error> = try CellIndex.from_local_ij(LocalIJ.new(origin, CoordIJ.new(std.i32.MAX, std.i32.MIN)))
+    let ov2: Result<CellIndex, H3Error> = try CellIndex.from_local_ij(LocalIJ.new(origin, CoordIJ.new(std.i32.MIN, std.i32.MAX)))
+    assert ov1.is_err() && ov2.is_err()
+}

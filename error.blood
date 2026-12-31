@@ -1,0 +1,64 @@
+/// Zero-allocation error diagnostics for all Uber H3 v4 geospatial indexing operations.
+namespace h3_hex
+
+/// Unified zero-allocation error type for all `h3_hex` operations.
+@derive(Copy, Eq, Show)
+pub enum H3Error {
+    /// Raw 64-bit value is not a valid H3 CellIndex (bad mode, reserved bits, base cell, unused pattern, or deleted pentagon subsequence).
+    InvalidCellIndex { pub value: u64 },
+    /// Raw 64-bit value is not a valid H3 DirectedEdgeIndex (mode 2).
+    InvalidDirectedEdge { pub value: u64 },
+    /// Raw 64-bit value is not a valid canonical H3 VertexIndex (mode 4).
+    InvalidVertex { pub value: u64 },
+    /// Resolution is outside `0..=15`.
+    InvalidResolution { pub value: u8 },
+    /// Base cell number is outside `0..=121`.
+    InvalidBaseCell { pub value: u8 },
+    /// Direction digit is outside `0..=6`.
+    InvalidDirection { pub value: u8 },
+    /// Edge number is outside `1..=6` (or `1` on a pentagon).
+    InvalidEdge { pub value: u8 },
+    /// Vertex number is outside `0..=5` (or `5` on a pentagon).
+    InvalidVertexNum { pub value: u8 },
+    /// Icosahedron face number is outside `0..=19`.
+    InvalidFace { pub value: u8 },
+    /// Geographic coordinate contains NaN or Infinity.
+    InvalidLatLng { pub lat: f64, pub lng: f64 },
+    /// Malformed hexadecimal H3 index string or byte slice.
+    InvalidHex,
+    /// Operation requires cells of the same resolution (or target resolution in valid parent/child direction).
+    ResolutionMismatch { pub expected: u8, pub got: u8 },
+    /// Operation encountered pentagon distortion (e.g., opposite sides of a pentagon in LocalIJ / grid_distance).
+    PentagonDistortion,
+    /// Local IJ/IJK grid operation failed (cells too far apart, non-unit IJK vector, or coordinate overflow).
+    HexGrid,
+    /// Compaction input contained duplicate cells.
+    DuplicateInput,
+    /// Caller-supplied output slice is smaller than `needed` elements.
+    BufferTooSmall { pub needed: u64, pub available: u64 },
+    /// Requested child position is out of bounds for the cell and target resolution.
+    OutOfRange { pub position: u64, pub count: u64 },
+}
+
+/// Format an `H3Error` into a human-readable diagnostic message.
+pub fn H3Error.format(e: H3Error) -> str {
+    match e {
+        .InvalidCellIndex { value } => "invalid H3 cell index: ${value}",
+        .InvalidDirectedEdge { value } => "invalid H3 directed edge index: ${value}",
+        .InvalidVertex { value } => "invalid H3 vertex index: ${value}",
+        .InvalidResolution { value } => "invalid H3 resolution ${value} (expected 0..=15)",
+        .InvalidBaseCell { value } => "invalid H3 base cell ${value} (expected 0..=121)",
+        .InvalidDirection { value } => "invalid H3 direction ${value} (expected 0..=6)",
+        .InvalidEdge { value } => "invalid H3 edge ${value} (expected 1..=6)",
+        .InvalidVertexNum { value } => "invalid H3 vertex number ${value} (expected 0..=5)",
+        .InvalidFace { value } => "invalid icosahedron face ${value} (expected 0..=19)",
+        .InvalidLatLng { lat, lng } => "invalid non-finite LatLng: lat=${lat}, lng=${lng}",
+        .InvalidHex => "invalid hexadecimal H3 index string",
+        .ResolutionMismatch { expected, got } => "H3 resolution mismatch: expected ${expected}, got ${got}",
+        .PentagonDistortion => "H3 pentagon distortion prevented local grid operation",
+        .HexGrid => "H3 hex grid operation failed (cells too far apart or overflow)",
+        .DuplicateInput => "duplicate cell index in compaction input",
+        .BufferTooSmall { needed, available } => "output buffer too small: needed ${needed}, available ${available}",
+        .OutOfRange { position, count } => "child position ${position} out of range (count ${count})",
+    }
+}

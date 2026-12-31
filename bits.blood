@@ -1,0 +1,334 @@
+/// Low-level 64-bit Uber H3 v4 index bitfield operations, 60-degree digit rotations,
+/// and zero-allocation hexadecimal parser/formatter.
+namespace h3_hex
+
+priv const MODE_OFFSET: u64 = 59u64
+priv const MODE_MASK: u64 = 0x7800_0000_0000_0000u64
+
+priv const EDGE_OFFSET: u64 = 56u64
+priv const EDGE_MASK: u64 = 0x0700_0000_0000_0000u64
+
+priv const VERTEX_OFFSET: u64 = 56u64
+priv const VERTEX_MASK: u64 = 0x0700_0000_0000_0000u64
+
+priv const RES_OFFSET: u64 = 52u64
+priv const RES_MASK: u64 = 0x00f0_0000_0000_0000u64
+
+priv const BASE_CELL_OFFSET: u64 = 45u64
+priv const BASE_CELL_MASK: u64 = 0x000f_e000_0000_0000u64
+
+priv const DIRECTIONS_MASK: u64 = 0x0000_1fff_ffff_ffffu64
+priv const ALL_ONES_U64: u64 = 0xffff_ffff_ffff_ffffu64
+
+/// H3 index modes.
+pub const MODE_CELL: u8 = 1u8
+pub const MODE_DIRECTED_EDGE: u8 = 2u8
+pub const MODE_UNDIRECTED_EDGE: u8 = 3u8
+pub const MODE_VERTEX: u8 = 4u8
+
+/// Rotate-60 lookup tables for directions 0..=6.
+priv const ROT60_CCW_ONCE: [u8; 7] = [0u8, 5u8, 3u8, 1u8, 6u8, 4u8, 2u8]
+priv const ROT60_CW_ONCE: [u8; 7] = [0u8, 3u8, 6u8, 2u8, 5u8, 1u8, 4u8]
+priv const CCW_SEQ: [u8; 6] = [1u8, 5u8, 4u8, 6u8, 2u8, 3u8]
+priv const CW_SEQ: [u8; 6] = [1u8, 3u8, 2u8, 6u8, 4u8, 5u8]
+priv const CCW_OFF: [u8; 7] = [0u8, 0u8, 4u8, 5u8, 2u8, 1u8, 3u8]
+priv const CW_OFF: [u8; 7] = [0u8, 0u8, 2u8, 1u8, 4u8, 5u8, 3u8]
+
+priv const HEX_LOWER: [u8; 16] = [
+    48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8,
+    56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8,
+]
+
+@inline
+priv fn bits_get_mode(bits: u64) -> u8 {
+    ((bits & MODE_MASK) >> MODE_OFFSET).to_u8()
+}
+
+@inline
+priv fn bits_set_mode(bits: u64, mode: u8) -> u64 {
+    (bits & (MODE_MASK ^ ALL_ONES_U64)) | (mode.to_u64() << MODE_OFFSET)
+}
+
+@inline
+priv fn bits_get_edge(bits: u64) -> u8 {
+    ((bits & EDGE_MASK) >> EDGE_OFFSET).to_u8()
+}
+
+@inline
+priv fn bits_clr_edge(bits: u64) -> u64 {
+    bits & (EDGE_MASK ^ ALL_ONES_U64)
+}
+
+@inline
+priv fn bits_set_edge(bits: u64, edge: u8) -> u64 {
+    bits_clr_edge(bits) | (edge.to_u64() << EDGE_OFFSET)
+}
+
+@inline
+priv fn bits_get_vertex(bits: u64) -> u8 {
+    ((bits & VERTEX_MASK) >> VERTEX_OFFSET).to_u8()
+}
+
+@inline
+priv fn bits_clr_vertex(bits: u64) -> u64 {
+    bits & (VERTEX_MASK ^ ALL_ONES_U64)
+}
+
+@inline
+priv fn bits_set_vertex(bits: u64, vertex: u8) -> u64 {
+    bits_clr_vertex(bits) | (vertex.to_u64() << VERTEX_OFFSET)
+}
+
+@inline
+priv fn bits_get_res(bits: u64) -> u8 {
+    ((bits & RES_MASK) >> RES_OFFSET).to_u8()
+}
+
+@inline
+priv fn bits_clr_res(bits: u64) -> u64 {
+    bits & (RES_MASK ^ ALL_ONES_U64)
+}
+
+@inline
+priv fn bits_set_res(bits: u64, res: u8) -> u64 {
+    bits_clr_res(bits) | (res.to_u64() << RES_OFFSET)
+}
+
+@inline
+priv fn bits_get_base_cell(bits: u64) -> u8 {
+    ((bits & BASE_CELL_MASK) >> BASE_CELL_OFFSET).to_u8()
+}
+
+@inline
+priv fn bits_set_base_cell(bits: u64, bc: u8) -> u64 {
+    (bits & (BASE_CELL_MASK ^ ALL_ONES_U64)) | (bc.to_u64() << BASE_CELL_OFFSET)
+}
+
+@inline
+priv fn bits_dir_offset(res: u8) -> u64 {
+    (15u64 - res.to_u64()) * 3u64
+}
+
+@inline
+priv fn bits_get_dir(bits: u64, res: u8) -> u8 {
+    ((bits >> bits_dir_offset(res)) & 7u64).to_u8()
+}
+
+@inline
+priv fn bits_clr_dir(bits: u64, res: u8) -> u64 {
+    let shift: u64 = bits_dir_offset(res)
+    bits & ((7u64 << shift) ^ ALL_ONES_U64)
+}
+
+@inline
+priv fn bits_set_dir(bits: u64, dir: u8, res: u8) -> u64 {
+    let shift: u64 = bits_dir_offset(res)
+    (bits & ((7u64 << shift) ^ ALL_ONES_U64)) | (dir.to_u64() << shift)
+}
+
+@inline
+priv fn bits_set_unused(bits: u64, res: u8) -> u64 {
+    let off: u64 = bits_dir_offset(res)
+    let unused_bits: u64 = (1u64 << off) - 1u64
+    bits | unused_bits
+}
+
+/// Return the first non-center direction (`1..=6`), or `0u8` if all digits are center or res == 0.
+@inline
+priv fn bits_first_axe(bits: u64) -> u8 {
+    let res: u8 = bits_get_res(bits)
+    if res == 0u8 {
+        return 0u8
+    }
+    let masked: u64 = bits & DIRECTIONS_MASK
+    if masked == 0u64 {
+        return 0u8
+    }
+    // DIRECTIONS_MASK has 19 leading zeros (64 - 45).
+    let lz: u64 = masked.leading_zeros()
+    let bit_index: u64 = lz - 19u64
+    let r_cand: u64 = (bit_index / 3u64) + 1u64
+    let r_u64: u64 = res.to_u64()
+    let target: u8 = if r_cand < r_u64 { r_cand.to_u8() } else { res }
+    bits_get_dir(bits, target)
+}
+
+/// SWAR check for any `0b111` (unused) 3-bit triplet in the lower 45 bits of `dirs`.
+@inline
+priv fn bits_has_unused_dir(dirs: u64) -> bool {
+    let lo_magic: u64 = 0x0000_0492_4924_9249u64
+    let hi_magic: u64 = 0x0000_1249_2492_4924u64
+    let inv: u64 = dirs ^ ALL_ONES_U64
+    (inv.wrapping_sub(lo_magic) & (dirs & hi_magic)) != 0u64
+}
+
+@inline
+priv fn dir_rot60_ccw_once(dir: u8) -> u8 {
+    ROT60_CCW_ONCE[dir.to_u64()]
+}
+
+@inline
+priv fn dir_rot60_cw_once(dir: u8) -> u8 {
+    ROT60_CW_ONCE[dir.to_u64()]
+}
+
+@inline
+priv fn dir_rot60_ccw(dir: u8, count: u8) -> u8 {
+    if count == 0u8 || dir == 0u8 {
+        return dir
+    }
+    let idx: u64 = (count.to_u64() + CCW_OFF[dir.to_u64()].to_u64()) % 6u64
+    CCW_SEQ[idx]
+}
+
+@inline
+priv fn dir_rot60_cw(dir: u8, count: u8) -> u8 {
+    if count == 0u8 || dir == 0u8 {
+        return dir
+    }
+    let idx: u64 = (count.to_u64() + CW_OFF[dir.to_u64()].to_u64()) % 6u64
+    CW_SEQ[idx]
+}
+
+/// Rotate all active resolution digits of `bits` by `count` steps of 60 deg CCW.
+priv fn bits_rotate60_ccw(bits: u64, count: u8) -> u64 {
+    let c: u8 = count % 6u8
+    if c == 0u8 {
+        return bits
+    }
+    let res: u8 = bits_get_res(bits)
+    let acc: u64 = bits
+    if c == 1u8 {
+        let r: u8 = 1u8
+        while r <= res {
+            let d: u8 = bits_get_dir(acc, r)
+            acc = bits_set_dir(acc, dir_rot60_ccw_once(d), r)
+            r = r + 1u8
+        }
+    } else {
+        let r: u8 = 1u8
+        while r <= res {
+            let d: u8 = bits_get_dir(acc, r)
+            acc = bits_set_dir(acc, dir_rot60_ccw(d, c), r)
+            r = r + 1u8
+        }
+    }
+    acc
+}
+
+/// Rotate all active resolution digits of `bits` by `count` steps of 60 deg CW.
+priv fn bits_rotate60_cw(bits: u64, count: u8) -> u64 {
+    let c: u8 = count % 6u8
+    if c == 0u8 {
+        return bits
+    }
+    let res: u8 = bits_get_res(bits)
+    let acc: u64 = bits
+    if c == 1u8 {
+        let r: u8 = 1u8
+        while r <= res {
+            let d: u8 = bits_get_dir(acc, r)
+            acc = bits_set_dir(acc, dir_rot60_cw_once(d), r)
+            r = r + 1u8
+        }
+    } else {
+        let r: u8 = 1u8
+        while r <= res {
+            let d: u8 = bits_get_dir(acc, r)
+            acc = bits_set_dir(acc, dir_rot60_cw(d, c), r)
+            r = r + 1u8
+        }
+    }
+    acc
+}
+
+/// Rotate a pentagonal cell index 60 deg CCW, skipping the deleted K subsequence.
+priv fn bits_pentagon_rotate60_ccw(bits: u64) -> u64 {
+    let res: u8 = bits_get_res(bits)
+    if res == 0u8 {
+        return bits
+    }
+    // JK (3) rotates CCW to K (1), so rotate by 2 to skip K.
+    if bits_first_axe(bits) == 3u8 {
+        bits_rotate60_ccw(bits, 2u8)
+    } else {
+        bits_rotate60_ccw(bits, 1u8)
+    }
+}
+
+/// Rotate a pentagonal cell index 60 deg CW, skipping the deleted K subsequence.
+priv fn bits_pentagon_rotate60_cw(bits: u64) -> u64 {
+    let res: u8 = bits_get_res(bits)
+    if res == 0u8 {
+        return bits
+    }
+    // IK (5) rotates CW to K (1), so rotate by 2 to skip K.
+    if bits_first_axe(bits) == 5u8 {
+        bits_rotate60_cw(bits, 2u8)
+    } else {
+        bits_rotate60_cw(bits, 1u8)
+    }
+}
+
+/// Return true if base cell `bc` (`0..=121`) is one of the 12 pentagons.
+@inline
+priv fn base_cell_is_pentagon_u8(bc: u8) -> bool {
+    if bc < 64u8 {
+        (BASE_PENTAGONS_LO & (1u64 << bc.to_u64())) != 0u64
+    } else {
+        (BASE_PENTAGONS_HI & (1u64 << (bc - 64u8).to_u64())) != 0u64
+    }
+}
+
+/// Parse an ASCII hexadecimal H3 index (1..=16 hex digits, optional `0x`/`0X` prefix not accepted to match H3 `stringToH3` / Rust `from_str_radix(16)`).
+priv fn parse_hex_u64(bs: [u8]) -> u64 fails { H3Error } {
+    let n: u64 = bs.len()
+    if n == 0u64 || n > 16u64 {
+        fail .InvalidHex
+    }
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let c: u8 = bs[i]
+        let nib: u64 = if c >= 48u8 && c <= 57u8 {
+            (c - 48u8).to_u64()
+        } else if c >= 97u8 && c <= 102u8 {
+            (c - 87u8).to_u64()
+        } else if c >= 65u8 && c <= 70u8 {
+            (c - 55u8).to_u64()
+        } else {
+            fail .InvalidHex
+        }
+        acc = (acc << 4u64) | nib
+        i = i + 1u64
+    }
+    acc
+}
+
+/// Format a non-zero H3 index `u64` as lowercase hexadecimal without leading zeros (15 chars for standard cells) into `out`.
+priv fn format_hex_into(v: u64, mut out: [u8]) -> u64 fails { H3Error } {
+    let digits: u64 = if v == 0u64 {
+        1u64
+    } else {
+        let lz: u64 = v.leading_zeros()
+        ((64u64 - lz) + 3u64) / 4u64
+    }
+    if out.len() < digits {
+        fail .BufferTooSmall { needed: digits, available: out.len() }
+    }
+    let i: u64 = 0u64
+    while i < digits {
+        let shift: u64 = (digits - 1u64 - i) * 4u64
+        let nib: u64 = (v >> shift) & 0xfu64
+        out[i] = HEX_LOWER[nib]
+        i = i + 1u64
+    }
+    digits
+}
+
+/// Format a `u64` H3 index as lowercase hexadecimal string (e.g. `"85283473fffffff"`).
+priv fn format_hex(v: u64) -> str {
+    let buf: [u8; 16] = [0u8; 16]
+    let n: u64 = format_hex_into(v, mut buf) ?? 0u64
+    std.text.from_utf8_slice(buf[0u64..n]) ?? ""
+}

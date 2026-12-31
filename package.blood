@@ -1,0 +1,12 @@
+/// Pure Blood implementation of the Uber H3 v4 hierarchical hexagonal geospatial indexing system.
+/// Supports all 16 resolutions (`0..=15`), exact gnomonic icosahedral projection (`LatLng <-> CellIndex`),
+/// full 12-pentagon topology, hierarchy (`parent`/`children`/`center_child`/`child_position`/`compact`/`uncompact`),
+/// grid traversal (`grid_disk`/`grid_ring`/`grid_distance`/`grid_path_cells`/`to_local_ij`), cell boundaries,
+/// geodesic spherical area and great-circle distances, directed edges (mode 2), and canonical vertices (mode 4).
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies, freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "h3_hex"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

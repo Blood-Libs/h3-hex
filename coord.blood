@@ -1,0 +1,914 @@
+/// Coordinate systems and gnomonic icosahedral projections for Uber H3 v4:
+/// `CoordIJK`, `CoordCube`, `Vec2d`, `Vec3d`, `FaceIJK`, cell/pentagon boundaries,
+/// Kahan-Cagnoli spherical polygon area, and `LatLngIndexer`.
+namespace h3_hex
+
+// --- Integer helpers ---
+
+@inline
+priv fn min_i32(a: i32, b: i32) -> i32 {
+    if a < b { a } else { b }
+}
+
+@inline
+priv fn max_i32(a: i32, b: i32) -> i32 {
+    if a > b { a } else { b }
+}
+
+@inline
+priv fn abs_i32(a: i32) -> i32 {
+    if a < 0i32 { -a } else { a }
+}
+
+/// Exact integer division by 7 rounded to nearest (7 is odd, so no tie exists).
+@inline
+priv fn div_round_7(n: i32) -> i32 {
+    if n >= 0i32 {
+        (n + 3i32) / 7i32
+    } else {
+        (n - 3i32) / 7i32
+    }
+}
+
+// --- CoordIJK Operations ---
+
+@inline
+priv fn ijk_add(a: CoordIJK, b: CoordIJK) -> CoordIJK {
+    CoordIJK { i: a.i + b.i, j: a.j + b.j, k: a.k + b.k }
+}
+
+@inline
+priv fn ijk_sub(a: CoordIJK, b: CoordIJK) -> CoordIJK {
+    CoordIJK { i: a.i - b.i, j: a.j - b.j, k: a.k - b.k }
+}
+
+@inline
+priv fn ijk_scale(a: CoordIJK, s: i32) -> CoordIJK {
+    CoordIJK { i: a.i * s, j: a.j * s, k: a.k * s }
+}
+
+@inline
+priv fn ijk_normalize(c: CoordIJK) -> CoordIJK {
+    let m: i32 = min_i32(c.i, min_i32(c.j, c.k))
+    CoordIJK { i: c.i - m, j: c.j - m, k: c.k - m }
+}
+
+@inline
+priv fn ijk_checked_normalize(c: CoordIJK) -> CoordIJK fails { H3Error } {
+    let m: i32 = min_i32(c.i, min_i32(c.j, c.k))
+    try {
+        let ni: i32 = c.i.checked_sub(m)?
+        let nj: i32 = c.j.checked_sub(m)?
+        let nk: i32 = c.k.checked_sub(m)?
+        CoordIJK { i: ni, j: nj, k: nk }
+    } catch {
+        std.Overflow { .. } => fail .HexGrid,
+    }
+}
+
+@inline
+priv fn ijk_from_ij(ij: CoordIJ) -> CoordIJK fails { H3Error } {
+    ijk_checked_normalize(CoordIJK { i: ij.i, j: ij.j, k: 0i32 })?
+}
+
+@inline
+priv fn ijk_to_ij(c: CoordIJK) -> CoordIJ {
+    CoordIJ { i: c.i - c.k, j: c.j - c.k }
+}
+
+@inline
+priv fn ijk_distance(a: CoordIJK, b: CoordIJK) -> i32 {
+    let d: CoordIJK = ijk_normalize(ijk_sub(a, b))
+    max_i32(abs_i32(d.i), max_i32(abs_i32(d.j), abs_i32(d.k)))
+}
+
+@inline
+priv fn dir_to_ijk(dir: u8) -> CoordIJK {
+    CoordIJK {
+        i: ((dir >> 2u8) & 1u8).to_i32(),
+        j: ((dir >> 1u8) & 1u8).to_i32(),
+        k: (dir & 1u8).to_i32(),
+    }
+}
+
+@inline
+priv fn ijk_to_dir(c: CoordIJK) -> u8 fails { H3Error } {
+    let n: CoordIJK = ijk_normalize(c)
+    if ((n.i | n.j | n.k) & (-2i32)) != 0i32 {
+        fail .HexGrid
+    }
+    ((n.i << 2i32) | (n.j << 1i32) | n.k).to_u8()
+}
+
+@inline
+priv fn ijk_neighbor(c: CoordIJK, dir: u8) -> CoordIJK {
+    ijk_normalize(ijk_add(c, dir_to_ijk(dir)))
+}
+
+/// Indexing parent in an aperture-7 grid (CCW = Class III -> Class II).
+@inline
+priv fn ijk_up_ap7_ccw(c: CoordIJK) -> CoordIJK {
+    let ci: i32 = c.i - c.k
+    let cj: i32 = c.j - c.k
+    let ni: i32 = div_round_7(3i32 * ci - cj)
+    let nj: i32 = div_round_7(ci + 2i32 * cj)
+    ijk_normalize(CoordIJK { i: ni, j: nj, k: 0i32 })
+}
+
+/// Indexing parent in an aperture-7 grid (CW = Class II -> Class III).
+@inline
+priv fn ijk_up_ap7_cw(c: CoordIJK) -> CoordIJK {
+    let ci: i32 = c.i - c.k
+    let cj: i32 = c.j - c.k
+    let ni: i32 = div_round_7(2i32 * ci + cj)
+    let nj: i32 = div_round_7(3i32 * cj - ci)
+    ijk_normalize(CoordIJK { i: ni, j: nj, k: 0i32 })
+}
+
+/// Overflow-checked aperture-7 parent (CCW) for untrusted LocalIJ inputs.
+@inline
+priv fn ijk_checked_up_ap7_ccw(c: CoordIJK) -> CoordIJK fails { H3Error } {
+    let (ni, nj) = try {
+        let ci: i32 = c.i.checked_sub(c.k)?
+        let cj: i32 = c.j.checked_sub(c.k)?
+        let num_i: i32 = ci.checked_mul(3i32)?.checked_sub(cj)?
+        let num_j: i32 = cj.checked_mul(2i32)?.checked_add(ci)?
+        (
+            (num_i.to_f64() * (1.0 / 7.0)).round().to_i32(),
+            (num_j.to_f64() * (1.0 / 7.0)).round().to_i32(),
+        )
+    } catch {
+        std.Overflow { .. } => fail .HexGrid,
+    }
+    ijk_checked_normalize(CoordIJK { i: ni, j: nj, k: 0i32 })?
+}
+
+/// Overflow-checked aperture-7 parent (CW) for untrusted LocalIJ inputs.
+@inline
+priv fn ijk_checked_up_ap7_cw(c: CoordIJK) -> CoordIJK fails { H3Error } {
+    let (ni, nj) = try {
+        let ci: i32 = c.i.checked_sub(c.k)?
+        let cj: i32 = c.j.checked_sub(c.k)?
+        let num_i: i32 = ci.checked_mul(2i32)?.checked_add(cj)?
+        let num_j: i32 = cj.checked_mul(3i32)?.checked_sub(ci)?
+        (
+            (num_i.to_f64() * (1.0 / 7.0)).round().to_i32(),
+            (num_j.to_f64() * (1.0 / 7.0)).round().to_i32(),
+        )
+    } catch {
+        std.Overflow { .. } => fail .HexGrid,
+    }
+    ijk_checked_normalize(CoordIJK { i: ni, j: nj, k: 0i32 })?
+}
+
+/// Unnormalized aperture-7 center child (CCW).
+@inline
+priv fn ijk_down_ap7_ccw(c: CoordIJK) -> CoordIJK {
+    CoordIJK {
+        i: 3i32 * c.i + c.j,
+        j: 3i32 * c.j + c.k,
+        k: c.i + 3i32 * c.k,
+    }
+}
+
+/// Unnormalized aperture-7 center child (CW).
+@inline
+priv fn ijk_down_ap7_cw(c: CoordIJK) -> CoordIJK {
+    CoordIJK {
+        i: 3i32 * c.i + c.k,
+        j: c.i + 3i32 * c.j,
+        k: c.j + 3i32 * c.k,
+    }
+}
+
+/// Normalized aperture-3 center child (CCW).
+@inline
+priv fn ijk_down_ap3_ccw(c: CoordIJK) -> CoordIJK {
+    ijk_normalize(CoordIJK {
+        i: 2i32 * c.i + c.j,
+        j: 2i32 * c.j + c.k,
+        k: c.i + 2i32 * c.k,
+    })
+}
+
+/// Normalized aperture-3 center child (CW).
+@inline
+priv fn ijk_down_ap3_cw(c: CoordIJK) -> CoordIJK {
+    ijk_normalize(CoordIJK {
+        i: 2i32 * c.i + c.k,
+        j: c.i + 2i32 * c.j,
+        k: c.j + 2i32 * c.k,
+    })
+}
+
+/// Rotate IJK coordinate 60 degrees CCW.
+@inline
+priv fn ijk_rotate60_ccw(c: CoordIJK) -> CoordIJK {
+    ijk_normalize(CoordIJK {
+        i: c.i + c.k,
+        j: c.i + c.j,
+        k: c.j + c.k,
+    })
+}
+
+/// Rotate IJK coordinate 60 degrees CW.
+@inline
+priv fn ijk_rotate60_cw(c: CoordIJK) -> CoordIJK {
+    ijk_normalize(CoordIJK {
+        i: c.i + c.j,
+        j: c.j + c.k,
+        k: c.i + c.k,
+    })
+}
+
+/// Convert IJK to cube coordinates.
+@inline
+priv fn ijk_to_cube(c: CoordIJK) -> CoordCube {
+    let ci: i32 = -c.i + c.k
+    let cj: i32 = c.j - c.k
+    CoordCube { i: ci, j: cj, k: -ci - cj }
+}
+
+/// Convert cube coordinates to normalized IJK.
+@inline
+priv fn cube_to_ijk(c: CoordCube) -> CoordIJK {
+    ijk_normalize(CoordIJK { i: -c.i, j: c.j, k: 0i32 })
+}
+
+/// Translate and round cube coordinates (Red Blob Games rounding).
+@inline
+priv fn cube_translate(c: CoordCube, di: f64, dj: f64, dk: f64) -> CoordCube {
+    let fi: f64 = c.i.to_f64() + di
+    let fj: f64 = c.j.to_f64() + dj
+    let fk: f64 = c.k.to_f64() + dk
+    let ri: i32 = fi.round().to_i32()
+    let rj: i32 = fj.round().to_i32()
+    let rk: i32 = fk.round().to_i32()
+    let i_diff: f64 = (ri.to_f64() - fi).abs()
+    let j_diff: f64 = (rj.to_f64() - fj).abs()
+    let k_diff: f64 = (rk.to_f64() - fk).abs()
+    if i_diff > j_diff && i_diff > k_diff {
+        ri = -rj - rk
+    } else if j_diff > k_diff {
+        rj = -ri - rk
+    } else {
+        rk = -ri - rj
+    }
+    CoordCube { i: ri, j: rj, k: rk }
+}
+
+// --- Vec2d Operations ---
+
+@inline
+priv fn ijk_to_vec2d(c: CoordIJK) -> Vec2d {
+    let ci: f64 = (c.i - c.k).to_f64()
+    let cj: f64 = (c.j - c.k).to_f64()
+    Vec2d { x: ci - 0.5 * cj, y: cj * SQRT3_2 }
+}
+
+/// Quantize 2D Cartesian hex coordinate into normalized `CoordIJK` (DGGRID algorithm).
+@inline
+priv fn vec2d_to_ijk(v: Vec2d) -> CoordIJK {
+    let a1: f64 = v.x.abs()
+    let a2: f64 = v.y.abs()
+    let x2: f64 = a2 * RSIN60
+    let x1: f64 = a1 + x2 * 0.5
+    let m1: i32 = x1.to_i32()
+    let m2: i32 = x2.to_i32()
+    let r1: f64 = x1 - m1.to_f64()
+    let r2: f64 = x2 - m2.to_f64()
+
+    let i: i32 = m1
+    let j: i32 = m2
+    if r1 < 0.5 {
+        if r1 < (1.0 / 3.0) {
+            if r2 >= (1.0 + r1) * 0.5 {
+                j = m2 + 1i32
+            }
+        } else {
+            let one_minus_r1: f64 = 1.0 - r1
+            if one_minus_r1 <= r2 && r2 < 2.0 * r1 {
+                i = m1 + 1i32
+            }
+            if r2 >= one_minus_r1 {
+                j = m2 + 1i32
+            }
+        }
+    } else if r1 < (2.0 / 3.0) {
+        let one_minus_r1: f64 = 1.0 - r1
+        if r2 >= one_minus_r1 {
+            j = m2 + 1i32
+        }
+        if (2.0 * r1 - 1.0) >= r2 || r2 >= one_minus_r1 {
+            i = m1 + 1i32
+        }
+    } else {
+        i = m1 + 1i32
+        if r2 >= r1 * 0.5 {
+            j = m2 + 1i32
+        }
+    }
+
+    if v.x < 0.0 {
+        let offset: i32 = j % 2i32
+        let axis_i: i32 = (j + offset) / 2i32
+        let diff: i32 = i - axis_i
+        i = i - (2i32 * diff + offset)
+    }
+    if v.y < 0.0 {
+        i = i - (2i32 * j + 1i32) / 2i32
+        j = -j
+    }
+
+    ijk_normalize(CoordIJK { i, j, k: 0i32 })
+}
+
+@inline
+priv fn vec2d_approx_eq(a: Vec2d, b: Vec2d) -> bool {
+    (a.x - b.x).abs() <= F32_EPSILON && (a.y - b.y).abs() <= F32_EPSILON
+}
+
+/// Intersection point of two lines `(p0, p1)` and `(q0, q1)`.
+@inline
+priv fn vec2d_intersection(p0: Vec2d, p1: Vec2d, q0: Vec2d, q1: Vec2d) -> Vec2d {
+    let s1x: f64 = p1.x - p0.x
+    let s1y: f64 = p1.y - p0.y
+    let s2x: f64 = q1.x - q0.x
+    let s2y: f64 = q1.y - q0.y
+    let denom: f64 = s1x * s2y - s2x * s1y
+    let t: f64 = (s2x * (p0.y - q0.y) - s2y * (p0.x - q0.x)) / denom
+    Vec2d { x: p0.x + t * s1x, y: p0.y + t * s1y }
+}
+
+// --- Vec3d & Exact Algebraic Gnomonic Projection ---
+
+@inline
+priv fn vec3d_from_latlng(ll: LatLng) -> Vec3d {
+    let (sin_lat, cos_lat) = ll.lat.sin_cos()
+    let (sin_lng, cos_lng) = ll.lng.sin_cos()
+    Vec3d {
+        x: cos_lng * cos_lat,
+        y: sin_lng * cos_lat,
+        z: sin_lat,
+    }
+}
+
+@inline
+priv fn vec3d_to_latlng(v: Vec3d) -> LatLng {
+    let zc: f64 = if v.z > 1.0 { 1.0 } else if v.z < -1.0 { -1.0 } else { v.z }
+    LatLng { lat: zc.asin(), lng: v.y.atan2(v.x) }
+}
+
+/// Find the closest icosahedron face and exact dot product `v . center[face]` using 10 antipodal pairs.
+@inline
+priv fn vec3d_closest_face(v: Vec3d) -> (u8, f64) {
+    let best_face: u8 = 0u8
+    let best_abs: f64 = -1.0
+    let p: u64 = 0u64
+    while p < 10u64 {
+        let fa: u8 = FACE_PAIR_A[p]
+        let idx: u64 = fa.to_u64()
+        let d: f64 = v.x * FACE_CENTER_X[idx] + v.y * FACE_CENTER_Y[idx] + v.z * FACE_CENTER_Z[idx]
+        let ad: f64 = d.abs()
+        if ad > best_abs {
+            best_abs = ad
+            best_face = if d >= 0.0 { fa } else { FACE_PAIR_B[p] }
+        }
+        p = p + 1u64
+    }
+    let f: u64 = best_face.to_u64()
+    let exact_dot: f64 = v.x * FACE_CENTER_X[f] + v.y * FACE_CENTER_Y[f] + v.z * FACE_CENTER_Z[f]
+    (best_face, exact_dot)
+}
+
+/// Exact algebraic gnomonic forward projection from unit sphere `v` onto face `face` at resolution `res`.
+/// Uses precomputed orthonormal tangent basis `(U, V)` so `acos`, `tan`, `atan2`, and `sin_cos` cancel identically.
+@inline
+priv fn vec3d_to_vec2d(v: Vec3d, face: u8, dot_f: f64, res: u8) -> Vec2d {
+    let f: u64 = face.to_u64()
+    let scale: f64 = FWD_SCALE_BY_RES[res.to_u64()] / dot_f
+    if (res & 1u8) == 1u8 {
+        let x: f64 = scale * (v.x * FACE_U3_X[f] + v.y * FACE_U3_Y[f] + v.z * FACE_U3_Z[f])
+        let y: f64 = scale * (v.x * FACE_V3_X[f] + v.y * FACE_V3_Y[f] + v.z * FACE_V3_Z[f])
+        Vec2d { x, y }
+    } else {
+        let x: f64 = scale * (v.x * FACE_U2_X[f] + v.y * FACE_U2_Y[f] + v.z * FACE_U2_Z[f])
+        let y: f64 = scale * (v.x * FACE_V2_X[f] + v.y * FACE_V2_Y[f] + v.z * FACE_V2_Z[f])
+        Vec2d { x, y }
+    }
+}
+
+/// Exact algebraic gnomonic inverse projection from 2D hex plane onto the unit sphere.
+/// Avoids `atan2` and `sin_cos` entirely by mapping directly through the face tangent basis `(U, V)`.
+@inline
+priv fn vec3d_from_vec2d(v: Vec2d, face: u8, ext_res: u8, is_substrate: bool) -> Vec3d {
+    let f: u64 = face.to_u64()
+    let cx: f64 = FACE_CENTER_X[f]
+    let cy: f64 = FACE_CENTER_Y[f]
+    let cz: f64 = FACE_CENTER_Z[f]
+    let s: f64 = if is_substrate {
+        INV_SUBSTRATE_SCALE_BY_RES[ext_res.to_u64()]
+    } else {
+        INV_SCALE_BY_RES[ext_res.to_u64()]
+    }
+    let sx: f64 = v.x * s
+    let sy: f64 = v.y * s
+    let px: f64 = 0.0
+    let py: f64 = 0.0
+    let pz: f64 = 0.0
+    if !is_substrate && ((ext_res & 1u8) == 1u8) {
+        px = cx + sx * FACE_U3_X[f] + sy * FACE_V3_X[f]
+        py = cy + sx * FACE_U3_Y[f] + sy * FACE_V3_Y[f]
+        pz = cz + sx * FACE_U3_Z[f] + sy * FACE_V3_Z[f]
+    } else {
+        px = cx + sx * FACE_U2_X[f] + sy * FACE_V2_X[f]
+        py = cy + sx * FACE_U2_Y[f] + sy * FACE_V2_Y[f]
+        pz = cz + sx * FACE_U2_Z[f] + sy * FACE_V2_Z[f]
+    }
+    let inv_norm: f64 = 1.0 / (px * px + py * py + pz * pz).sqrt()
+    Vec3d { x: px * inv_norm, y: py * inv_norm, z: pz * inv_norm }
+}
+
+// --- FaceIJK Operations ---
+
+@inline
+priv fn faceijk_from_base_cell(bc: u8) -> FaceIJK {
+    let idx: u64 = bc.to_u64()
+    FaceIJK {
+        face: BASE_CELL_HOME_FACE[idx],
+        coord: CoordIJK {
+            i: BASE_CELL_HOME_I[idx],
+            j: BASE_CELL_HOME_J[idx],
+            k: BASE_CELL_HOME_K[idx],
+        },
+    }
+}
+
+@inline
+priv fn faceijk_base_cell_rotation(fijk: FaceIJK) -> (u8, u8) {
+    let idx: u64 = fijk.face.to_u64() * 27u64
+        + fijk.coord.i.to_u64() * 9u64
+        + fijk.coord.j.to_u64() * 3u64
+        + fijk.coord.k.to_u64()
+    let packed: u16 = FACE_IJK_BASE_CELLS[idx]
+    ((packed >> 3u16).to_u8(), (packed & 7u16).to_u8())
+}
+
+@inline
+priv fn get_adjacent_face_dir(origin_face: u8, dest_face: u8) -> u8 {
+    ((ADJACENT_FACE_DIR[origin_face.to_u64()] >> (dest_face.to_u64() * 3u64)) & 7u64).to_u8()
+}
+
+/// Convert `FaceIJK` at resolution `res` to a canonical `CellIndex`.
+priv fn faceijk_to_cell(fijk: FaceIJK, res: u8) -> CellIndex {
+    if res == 0u8 {
+        let (bc, _) = faceijk_base_cell_rotation(fijk)
+        return CellIndex { bits: bits_set_base_cell(DEFAULT_CELL_INDEX, bc) }
+    }
+
+    // Active direction bits [off0..45) start at 0; unused tail [0..off0) starts at 1.
+    let off0: u64 = bits_dir_offset(res)
+    let bits: u64 = (0x0800_0000_0000_0000u64 | (res.to_u64() << RES_OFFSET)) | ((1u64 << off0) - 1u64)
+
+    // Build direction digits from finest resolution up to resolution 1.
+    let ijk: CoordIJK = fijk.coord
+    let shift: u64 = off0
+    let r: u8 = res
+    while r >= 1u8 {
+        let last_ijk: CoordIJK = ijk
+        let last_center: CoordIJK = if (r & 1u8) == 1u8 {
+            ijk = ijk_up_ap7_ccw(ijk)
+            ijk_normalize(ijk_down_ap7_ccw(ijk))
+        } else {
+            ijk = ijk_up_ap7_cw(ijk)
+            ijk_normalize(ijk_down_ap7_cw(ijk))
+        }
+        let diff: CoordIJK = ijk_normalize(ijk_sub(last_ijk, last_center))
+        let dir: u64 = ((diff.i << 2i32) | (diff.j << 1i32) | diff.k).to_u64()
+        bits = bits | (dir << shift)
+        shift = shift + 3u64
+        r = r - 1u8
+    }
+
+    let (bc, rot_count) = faceijk_base_cell_rotation(FaceIJK { face: fijk.face, coord: ijk })
+    bits = bits | (bc.to_u64() << BASE_CELL_OFFSET)
+
+    if base_cell_is_pentagon_u8(bc) {
+        if bits_first_axe(bits) == DIR_K {
+            if bc_is_cw_offset(bc_unchecked(bc), fijk.face) {
+                bits = bits_rotate60_cw(bits, 1u8)
+            } else {
+                bits = bits_rotate60_ccw(bits, 1u8)
+            }
+        }
+        let k: u8 = 0u8
+        while k < rot_count {
+            bits = bits_pentagon_rotate60_ccw(bits)
+            k = k + 1u8
+        }
+    } else if rot_count > 0u8 {
+        bits = bits_rotate60_ccw(bits, rot_count)
+    }
+
+    CellIndex { bits }
+}
+
+/// Convert raw cell bits at resolution `res` and `base_cell` into unadjusted `FaceIJK` + `possible_overage`.
+/// Uses pair cancellation of alternating CW/CCW aperture-7 matrices (`AB = BA = 7I`).
+priv fn faceijk_from_bits(bits: u64, res: u8, base_cell: u8) -> (FaceIJK, bool) {
+    let fijk: FaceIJK = faceijk_from_base_cell(base_cell)
+    let is_zero: bool = fijk.coord.i == 0i32 && fijk.coord.j == 0i32 && fijk.coord.k == 0i32
+    let possible_overage: bool = base_cell_is_pentagon_u8(base_cell) || res != 0u8 || !is_zero
+    if res == 0u8 {
+        return (fijk, possible_overage)
+    }
+
+    let dirs_offset: u64 = bits_dir_offset(res)
+    let dirs: u64 = (bits & DIRECTIONS_MASK) >> dirs_offset
+    let even: CoordIJK = CoordIJK { i: 0i32, j: 0i32, k: 0i32 }
+    let odd: CoordIJK = CoordIJK { i: 0i32, j: 0i32, k: 0i32 }
+    let weight: i32 = 1i32
+
+    let pairs: u8 = res / 2u8
+    let p: u8 = 0u8
+    while p < pairs {
+        let d0: u8 = (dirs & 7u64).to_u8()
+        even = ijk_add(even, ijk_scale(dir_to_ijk(d0), weight))
+        dirs = dirs >> 3u64
+
+        let d1: u8 = (dirs & 7u64).to_u8()
+        odd = ijk_add(odd, ijk_scale(dir_to_ijk(d1), weight))
+        dirs = dirs >> 3u64
+
+        weight = weight * 7i32
+        p = p + 1u8
+    }
+
+    if (res & 1u8) == 1u8 {
+        let d_rem: u8 = (dirs & 7u64).to_u8()
+        even = ijk_add(even, ijk_scale(dir_to_ijk(d_rem), weight))
+        odd = ijk_add(odd, ijk_scale(fijk.coord, weight))
+        odd = ijk_down_ap7_ccw(odd)
+    } else {
+        even = ijk_add(even, ijk_scale(fijk.coord, weight))
+        odd = ijk_down_ap7_cw(odd)
+    }
+
+    let final_coord: CoordIJK = ijk_normalize(ijk_add(odd, even))
+    (FaceIJK { face: fijk.face, coord: final_coord }, possible_overage)
+}
+
+/// Adjust a Class II (or substrate) `FaceIJK` across icosahedron face boundaries.
+priv fn faceijk_adjust_overage_class2(
+    mut fijk: FaceIJK,
+    class2_res: u8,
+    is_pent4: bool,
+    is_substrate: bool,
+) -> Overage {
+    let factor: i32 = if is_substrate { 3i32 } else { 1i32 }
+    let dim: i32 = fijk.coord.i + fijk.coord.j + fijk.coord.k
+    let max_dim: i32 = MAX_DIM_BY_CII_RES[class2_res.to_u64()] * factor
+
+    if is_substrate && dim == max_dim {
+        return .FaceEdge
+    }
+
+    if dim > max_dim {
+        let quad: u64 = if fijk.coord.k > 0i32 {
+            if fijk.coord.j > 0i32 {
+                3u64 // JK
+            } else {
+                if is_pent4 {
+                    let origin: CoordIJK = CoordIJK { i: max_dim, j: 0i32, k: 0i32 }
+                    let tmp: CoordIJK = ijk_rotate60_cw(ijk_sub(fijk.coord, origin))
+                    fijk.coord = ijk_add(tmp, origin)
+                }
+                2u64 // KI
+            }
+        } else {
+            1u64 // IJ
+        }
+
+        let nidx: u64 = fijk.face.to_u64() * 4u64 + quad
+        fijk.face = FACE_NEIGHBOR_FACE[nidx]
+        let rots: u8 = FACE_NEIGHBOR_ROT[nidx]
+        let r: u8 = 0u8
+        while r < rots {
+            fijk.coord = ijk_rotate60_ccw(fijk.coord)
+            r = r + 1u8
+        }
+
+        let unit_scale: i32 = UNIT_SCALE_BY_CII_RES[class2_res.to_u64()] * factor
+        let trans: CoordIJK = CoordIJK {
+            i: FACE_NEIGHBOR_TI[nidx] * unit_scale,
+            j: FACE_NEIGHBOR_TJ[nidx] * unit_scale,
+            k: FACE_NEIGHBOR_TK[nidx] * unit_scale,
+        }
+        fijk.coord = ijk_normalize(ijk_add(fijk.coord, trans))
+
+        if is_substrate && (fijk.coord.i + fijk.coord.j + fijk.coord.k) == max_dim {
+            return .FaceEdge
+        }
+        return .NewFace
+    }
+
+    .None
+}
+
+priv fn faceijk_adjust_pentagon_vertex_overage(mut fijk: FaceIJK, ext_res: u8) {
+    while faceijk_adjust_overage_class2(mut fijk, ext_res, false, true) == .NewFace {
+    }
+}
+
+/// Convert a validated `CellIndex` to its canonical `FaceIJK` (handling pentagons and overages).
+priv fn faceijk_from_cell(cell: CellIndex) -> FaceIJK {
+    let bits: u64 = cell.bits
+    let base_cell: u8 = bits_get_base_cell(bits)
+    let res: u8 = bits_get_res(bits)
+    let is_pent_base: bool = base_cell_is_pentagon_u8(base_cell)
+
+    if is_pent_base && bits_first_axe(bits) == DIR_IK {
+        bits = bits_rotate60_cw(bits, 1u8)
+    }
+
+    let (fijk, overage) = faceijk_from_bits(bits, res, base_cell)
+    if !overage {
+        return fijk
+    }
+
+    let orig_coord: CoordIJK = fijk.coord
+    let is_c3: bool = (res & 1u8) == 1u8
+    let class2_res: u8 = if is_c3 {
+        fijk.coord = ijk_normalize(ijk_down_ap7_cw(fijk.coord))
+        res + 1u8
+    } else {
+        res
+    }
+
+    let is_pent4: bool = is_pent_base && bits_first_axe(bits) == DIR_I
+    if faceijk_adjust_overage_class2(mut fijk, class2_res, is_pent4, false) != .None {
+        if is_pent_base {
+            while faceijk_adjust_overage_class2(mut fijk, class2_res, false, false) != .None {
+            }
+        }
+        if is_c3 {
+            fijk.coord = ijk_up_ap7_cw(fijk.coord)
+        }
+    } else if is_c3 {
+        fijk.coord = orig_coord
+    }
+
+    fijk
+}
+
+/// Compute the 5 or 6 topological vertices of a cell as substrate `FaceIJK` addresses.
+/// Returns the adjusted extended resolution (`res` for Class II, `res + 1` for Class III).
+priv fn faceijk_vertices(center: FaceIJK, res: u8, count: u64, mut out: [FaceIJK]) -> u8 {
+    let c: CoordIJK = ijk_down_ap3_cw(ijk_down_ap3_ccw(center.coord))
+    let is_c3: bool = (res & 1u8) == 1u8
+    let adj_res: u8 = if is_c3 {
+        c = ijk_normalize(ijk_down_ap7_cw(c))
+        res + 1u8
+    } else {
+        res
+    }
+
+    let idx: u64 = 0u64
+    while idx < count {
+        let v_coord: CoordIJK = if is_c3 {
+            CoordIJK { i: VERTS_CIII_I[idx], j: VERTS_CIII_J[idx], k: VERTS_CIII_K[idx] }
+        } else {
+            CoordIJK { i: VERTS_CII_I[idx], j: VERTS_CII_J[idx], k: VERTS_CII_K[idx] }
+        }
+        out[idx] = FaceIJK {
+            face: center.face,
+            coord: ijk_normalize(ijk_add(c, v_coord)),
+        }
+        idx = idx + 1u64
+    }
+    adj_res
+}
+
+/// Compute boundary vertices (CCW) for a pentagon starting at topological vertex `start`, `length` vertices.
+priv fn faceijk_pentagon_boundary(center: FaceIJK, res: u8, start: u8, length: u8) -> Boundary {
+    let bnd: Boundary = Boundary.new()
+    let z_fijk: FaceIJK = FaceIJK { face: 0u8, coord: CoordIJK { i: 0i32, j: 0i32, k: 0i32 } }
+    let verts: [FaceIJK; 5] = [z_fijk; 5]
+    let adj_res: u8 = faceijk_vertices(center, res, 5u64, mut verts)
+    let add_iter: u8 = if length == NUM_PENT_VERTS { 1u8 } else { 0u8 }
+    let is_c3: bool = (res & 1u8) == 1u8
+
+    let last_fijk: FaceIJK = z_fijk
+    let vert: u8 = start
+    let end_v: u8 = start + length + add_iter
+    while vert < end_v {
+        let fijk: FaceIJK = verts[(vert % NUM_PENT_VERTS).to_u64()]
+        faceijk_adjust_pentagon_vertex_overage(mut fijk, adj_res)
+
+        if is_c3 && vert > start {
+            let tmp_fijk: FaceIJK = fijk
+            let orig2d0: Vec2d = ijk_to_vec2d(last_fijk.coord)
+            let cur_to_last: u8 = get_adjacent_face_dir(tmp_fijk.face, last_fijk.face)
+            let nidx: u64 = tmp_fijk.face.to_u64() * 4u64 + cur_to_last.to_u64()
+            tmp_fijk.face = FACE_NEIGHBOR_FACE[nidx]
+
+            let rots: u8 = FACE_NEIGHBOR_ROT[nidx]
+            let r: u8 = 0u8
+            while r < rots {
+                tmp_fijk.coord = ijk_rotate60_ccw(tmp_fijk.coord)
+                r = r + 1u8
+            }
+            let unit_scale: i32 = UNIT_SCALE_BY_CII_RES[adj_res.to_u64()] * 3i32
+            let trans: CoordIJK = CoordIJK {
+                i: FACE_NEIGHBOR_TI[nidx] * unit_scale,
+                j: FACE_NEIGHBOR_TJ[nidx] * unit_scale,
+                k: FACE_NEIGHBOR_TK[nidx] * unit_scale,
+            }
+            tmp_fijk.coord = ijk_normalize(ijk_add(tmp_fijk.coord, trans))
+            let orig2d1: Vec2d = ijk_to_vec2d(tmp_fijk.coord)
+
+            let max_dim: f64 = MAX_DIM_BY_CII_RES[adj_res.to_u64()].to_f64()
+            let v0: Vec2d = Vec2d { x: 3.0 * max_dim, y: 0.0 }
+            let v1: Vec2d = Vec2d { x: -1.5 * max_dim, y: 3.0 * SQRT3_2 * max_dim }
+            let v2: Vec2d = Vec2d { x: -1.5 * max_dim, y: -3.0 * SQRT3_2 * max_dim }
+
+            let dir_edge: u8 = get_adjacent_face_dir(tmp_fijk.face, fijk.face)
+            let (e0, e1) = if dir_edge == 1u8 {
+                (v0, v1)
+            } else if dir_edge == 3u8 {
+                (v1, v2)
+            } else {
+                (v2, v0)
+            }
+
+            let inter: Vec2d = vec2d_intersection(orig2d0, orig2d1, e0, e1)
+            let nvec: Vec3d = vec3d_from_vec2d(inter, tmp_fijk.face, adj_res, true)
+            boundary_push(mut bnd, vec3d_to_latlng(nvec))
+        }
+
+        if vert < start + NUM_PENT_VERTS {
+            let nvec: Vec3d = vec3d_from_vec2d(ijk_to_vec2d(fijk.coord), fijk.face, adj_res, true)
+            boundary_push(mut bnd, vec3d_to_latlng(nvec))
+        }
+
+        last_fijk = fijk
+        vert = vert + 1u8
+    }
+
+    bnd
+}
+
+/// Compute boundary vertices (CCW) for a hexagon starting at topological vertex `start`, `length` vertices.
+priv fn faceijk_hexagon_boundary(center: FaceIJK, res: u8, start: u8, length: u8) -> Boundary {
+    let bnd: Boundary = Boundary.new()
+    let z_fijk: FaceIJK = FaceIJK { face: 0u8, coord: CoordIJK { i: 0i32, j: 0i32, k: 0i32 } }
+    let verts: [FaceIJK; 6] = [z_fijk; 6]
+    let adj_res: u8 = faceijk_vertices(center, res, 6u64, mut verts)
+    let add_iter: u8 = if length == NUM_HEX_VERTS { 1u8 } else { 0u8 }
+    let is_c3: bool = (res & 1u8) == 1u8
+
+    let last_face: u8 = 255u8
+    let last_overage: Overage = .None
+    let vert: u8 = start
+    let end_v: u8 = start + length + add_iter
+    while vert < end_v {
+        let v: u64 = (vert % NUM_HEX_VERTS).to_u64()
+        let fijk: FaceIJK = verts[v]
+        let overage: Overage = faceijk_adjust_overage_class2(mut fijk, adj_res, false, true)
+
+        if is_c3 && vert > start && fijk.face != last_face && last_overage != .FaceEdge {
+            let last_v: u64 = (v + 5u64) % 6u64
+            let orig2d0: Vec2d = ijk_to_vec2d(verts[last_v].coord)
+            let orig2d1: Vec2d = ijk_to_vec2d(verts[v].coord)
+
+            let max_dim: f64 = MAX_DIM_BY_CII_RES[adj_res.to_u64()].to_f64()
+            let v0: Vec2d = Vec2d { x: 3.0 * max_dim, y: 0.0 }
+            let v1: Vec2d = Vec2d { x: -1.5 * max_dim, y: 3.0 * SQRT3_2 * max_dim }
+            let v2: Vec2d = Vec2d { x: -1.5 * max_dim, y: -3.0 * SQRT3_2 * max_dim }
+
+            let face2: u8 = if last_face == center.face { fijk.face } else { last_face }
+            let dir_edge: u8 = get_adjacent_face_dir(center.face, face2)
+            let (e0, e1) = if dir_edge == 1u8 {
+                (v0, v1)
+            } else if dir_edge == 3u8 {
+                (v1, v2)
+            } else {
+                (v2, v0)
+            }
+
+            let inter: Vec2d = vec2d_intersection(orig2d0, orig2d1, e0, e1)
+            if !(vec2d_approx_eq(orig2d0, inter) || vec2d_approx_eq(orig2d1, inter)) {
+                let nvec: Vec3d = vec3d_from_vec2d(inter, center.face, adj_res, true)
+                boundary_push(mut bnd, vec3d_to_latlng(nvec))
+            }
+        }
+
+        if vert < start + NUM_HEX_VERTS {
+            let nvec: Vec3d = vec3d_from_vec2d(ijk_to_vec2d(fijk.coord), fijk.face, adj_res, true)
+            boundary_push(mut bnd, vec3d_to_latlng(nvec))
+        }
+
+        last_face = fijk.face
+        last_overage = overage
+        vert = vert + 1u8
+    }
+
+    bnd
+}
+
+// --- Kahan-Cagnoli Spherical Polygon Area ---
+
+@inline
+priv fn cagnoli_arc(sin_a_lat: f64, cos_a_lat: f64, sin_b_lat: f64, cos_b_lat: f64, delta_lng: f64) -> f64 {
+    let sin_a: f64 = sin_a_lat * sin_b_lat
+    let cos_a: f64 = cos_a_lat * cos_b_lat
+    let (sin_d, cos_d) = delta_lng.sin_cos()
+    -2.0 * (sin_a * sin_d).atan2(sin_a * cos_d + cos_a)
+}
+
+/// Compute exact spherical area in square radians enclosed by a CCW `Boundary` using Kahan-summed Cagnoli arcs.
+priv fn boundary_area_rads2(b: Boundary) -> f64 {
+    let n: u64 = b.count.to_u64()
+    if n < 3u64 {
+        return 0.0
+    }
+    let quarter_pi: f64 = std.f64.PI * 0.25
+    let fst_x: f64 = b.points[0u64].lng
+    let (sin_fst, cos_fst) = (b.points[0u64].lat * 0.5 + quarter_pi).sin_cos()
+
+    let sum: f64 = 0.0
+    let corr: f64 = 0.0
+    let sin_a: f64 = sin_fst
+    let cos_a: f64 = cos_fst
+    let ax: f64 = fst_x
+
+    let i: u64 = 1u64
+    while i < n {
+        let bx: f64 = b.points[i].lng
+        let (sin_b, cos_b) = (b.points[i].lat * 0.5 + quarter_pi).sin_cos()
+        let term: f64 = cagnoli_arc(sin_a, cos_a, sin_b, cos_b, bx - ax)
+        let y: f64 = term - corr
+        let t: f64 = sum + y
+        corr = (t - sum) - y
+        sum = t
+        sin_a = sin_b
+        cos_a = cos_b
+        ax = bx
+        i = i + 1u64
+    }
+
+    // Closing edge (n - 1) -> 0
+    let close_term: f64 = cagnoli_arc(sin_a, cos_a, sin_fst, cos_fst, fst_x - ax)
+    let y2: f64 = close_term - corr
+    let t2: f64 = sum + y2
+    corr = (t2 - sum) - y2
+    sum = t2
+
+    let total: f64 = sum + corr
+    if total < 0.0 {
+        total + 4.0 * std.f64.PI
+    } else {
+        total
+    }
+}
+
+/// Index a `LatLng` into the containing H3 `CellIndex` at resolution `res` (`0..=15`).
+/// Zero heap allocations (`@budget(max_heap_allocs: 0)`).
+pub fn LatLng.to_cell(ll: LatLng, res: Resolution) -> CellIndex {
+    let v: Vec3d = vec3d_from_latlng(ll)
+    let (face, dot_f) = vec3d_closest_face(v)
+    let v2: Vec2d = vec3d_to_vec2d(v, face, dot_f, res.value)
+    let coord: CoordIJK = vec2d_to_ijk(v2)
+    faceijk_to_cell(FaceIJK { face, coord }, res.value)
+}
+
+/// Convenience helper: index `(lat_deg, lng_deg)` directly into a `CellIndex` at `res` (`0..=15`).
+pub fn latlng_to_cell(lat_deg: f64, lng_deg: f64, res: u8) -> CellIndex fails { H3Error } {
+    let r: Resolution = Resolution.from_u8(res)?
+    let ll: LatLng = LatLng.from_degrees(lat_deg, lng_deg)?
+    ll.to_cell(r)
+}
+
+/// Multi-resolution indexer that shares the sphere projection (`sin_cos` + `closest_face`) across resolutions.
+@derive(Copy, Eq, Show)
+pub struct LatLngIndexer {
+    priv v: Vec3d,
+    priv face: u8,
+    priv dot_f: f64,
+}
+
+/// Initialize a `LatLngIndexer` for a coordinate so multiple resolutions can be indexed without repeating trig or face lookup.
+@inline
+pub fn LatLngIndexer.new(ll: LatLng) -> LatLngIndexer {
+    let v: Vec3d = vec3d_from_latlng(ll)
+    let (face, dot_f) = vec3d_closest_face(v)
+    LatLngIndexer { v, face, dot_f }
+}
+
+/// Index the cached location at resolution `res`.
+@inline
+pub fn LatLngIndexer.to_cell(idx: LatLngIndexer, res: Resolution) -> CellIndex {
+    let v2: Vec2d = vec3d_to_vec2d(idx.v, idx.face, idx.dot_f, res.value)
+    let coord: CoordIJK = vec2d_to_ijk(v2)
+    faceijk_to_cell(FaceIJK { face: idx.face, coord }, res.value)
+}

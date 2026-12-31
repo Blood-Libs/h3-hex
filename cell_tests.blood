@@ -1,0 +1,439 @@
+/// Official Uber H3 v4 / h3o ground-truth test vectors for cell validation, indexing,
+/// centroids, boundaries, spherical areas, pentagons, hierarchy, and compaction.
+namespace h3_hex
+
+test "div_round_7 matches f64.round across [-100, 100]" {
+    let n: i32 = -100i32
+    while n <= 100i32 {
+        let fast: i32 = div_round_7(n)
+        let ref_v: i32 = (n.to_f64() / 7.0).round().to_i32()
+        assert fast == ref_v
+        n = n + 1i32
+    }
+}
+
+test "official Uber H3 latLngToCell ground-truth dataset (res 5..=15 + pentagon base cells)" {
+    let vectors: [(u64, u8, f64, f64); 67] = [
+        (0x085058357fffffffu64, 5u8, 69.995699, 124.477866),
+        (0x085333427fffffffu64, 5u8, 25.326984, 176.675391),
+        (0x0857b3563fffffffu64, 5u8, -8.220997, 51.240379),
+        (0x085c4e84ffffffffu64, 5u8, -47.159184, 326.065550),
+        (0x085ef1b77fffffffu64, 5u8, -78.832839, 326.652846),
+        (0x086058354fffffffu64, 6u8, 69.995699, 124.477866),
+        (0x0863334247ffffffu64, 6u8, 25.326984, 176.675391),
+        (0x0867b40627ffffffu64, 6u8, -6.213815, 41.540514),
+        (0x086c4e84c7ffffffu64, 6u8, -47.159184, 326.065550),
+        (0x086ef1b76fffffffu64, 6u8, -78.832839, 326.652846),
+        (0x087056e02bffffffu64, 7u8, 84.872829, 168.879722),
+        (0x0873334246ffffffu64, 7u8, 25.326984, 176.675391),
+        (0x0877b35601ffffffu64, 7u8, -8.220997, 51.240379),
+        (0x087c4e84c0ffffffu64, 7u8, -47.159184, 326.065550),
+        (0x087ef1b76affffffu64, 7u8, -78.832839, 326.652846),
+        (0x08805a50f5bfffffu64, 8u8, 73.420204, 112.100340),
+        (0x0883282d685fffffu64, 8u8, 42.152728, 176.281128),
+        (0x0887ab1703bfffffu64, 8u8, 5.258589, 50.308934),
+        (0x088c4902aadfffffu64, 8u8, -42.523275, 312.029743),
+        (0x088ef196727fffffu64, 8u8, -79.077803, 321.492491),
+        (0x08905ab6434fffffu64, 9u8, 73.082632, 128.112066),
+        (0x08934ce32e13ffffu64, 9u8, 24.226195, 334.576156),
+        (0x0897b7646943ffffu64, 9u8, -7.406631, 45.574089),
+        (0x089c08ca603bffffu64, 9u8, -40.570139, 344.635856),
+        (0x089ee4565b0fffffu64, 9u8, -68.186485, 305.734041),
+        (0x08a056405c2effffu64, 10u8, 86.327894926, 134.594063759),
+        (0x08a2b18b1265ffffu64, 10u8, 44.532791376, 292.990758419),
+        (0x08a726eae8b97fffu64, 10u8, 8.229843378, 147.403929234),
+        (0x08abc58a5625ffffu64, 10u8, -30.836160779, 22.23954007),
+        (0x08aed63a0346ffffu64, 10u8, -74.062178582, 174.124481678),
+        (0x08b0619c55d76fffu64, 11u8, 68.505034447, 321.468029022),
+        (0x08b2d537a08f1fffu64, 11u8, 43.563172817, 42.725191712),
+        (0x08b761e09daddfffu64, 11u8, -2.318211794, 158.387607336),
+        (0x08bc189753494fffu64, 11u8, -34.541879296, 344.100079536),
+        (0x08bef057b3a8bfffu64, 11u8, -82.772590667, 307.023711205),
+        (0x08c07ac08216cbffu64, 12u8, 74.883263111, 341.407120228),
+        (0x08c20c456c0cedffu64, 12u8, 41.761994362, 79.271233678),
+        (0x08c5609265b861ffu64, 12u8, 11.946376562, 328.680682182),
+        (0x08cb25c1b49a11ffu64, 12u8, -31.633125544, 294.754171371),
+        (0x08cecc8b627ad3ffu64, 12u8, -72.86203891, 119.08972621),
+        (0x08d07ac08216cb3fu64, 13u8, 74.883263111, 341.407120228),
+        (0x08d20c456c0cec7fu64, 13u8, 41.761994362, 79.271233678),
+        (0x08d5609265b860bfu64, 13u8, 11.946376562, 328.680682182),
+        (0x08db25c1b49a11bfu64, 13u8, -31.633125544, 294.754171371),
+        (0x08decc8b627ad27fu64, 13u8, -72.86203891, 119.08972621),
+        (0x08e0a0000000185fu64, 14u8, 64.437093, 89.573062),
+        (0x08e1c000000004c7u64, 14u8, 50.103134, -143.478676),
+        (0x08e2600000000957u64, 14u8, 43.422978, -97.424504),
+        (0x08e30d80988ec297u64, 14u8, 33.016254902, 128.788250685),
+        (0x08ed4c6383aed55fu64, 14u8, -41.456142068, 197.961165905),
+        (0x08f0a00000000303u64, 15u8, 64.436717, 89.573172),
+        (0x08f1c00000000005u64, 15u8, 50.103201, -143.478480),
+        (0x08f26000000000d0u64, 15u8, 43.422754, -97.424705),
+        (0x08f2d483a8bad696u64, 15u8, 48.580534458, 44.951350093),
+        (0x08fd0b5ac9b33a02u64, 15u8, -49.82951045, 3.60044919),
+        (0x085080383fffffffu64, 5u8, 64.961654, 11.516282),
+        (0x087629e910ffffffu64, 7u8, 3.354467, 54.961612),
+        (0x089c23015987ffffu64, 9u8, -41.059347, 302.602057),
+        (0x08bd79b6e4069fffu64, 11u8, -47.816936374, 44.408393204),
+        (0x08d1c0000000047fu64, 13u8, 50.103156, -143.478614),
+        (0x08e1c00000000597u64, 14u8, 50.103221, -143.478756),
+        (0x08e1c0000000334fu64, 14u8, 50.102838, -143.478138),
+        (0x08e1c00000005107u64, 14u8, 50.103208, -143.477940),
+        (0x08e1c00000006cb7u64, 14u8, 50.103526, -143.479026),
+        (0x08f1c00000000432u64, 15u8, 50.103203, -143.478697),
+        (0x08f1c000000007a9u64, 15u8, 50.103108, -143.478567),
+        (0x08f1c00000000b60u64, 15u8, 50.103149, -143.478235),
+    ]
+
+    let i: u64 = 0u64
+    while i < 67u64 {
+        let (want_u64, res_u8, lat_d, lng_d) = vectors[i]
+        let cell: CellIndex = latlng_to_cell(lat_d, lng_d, res_u8)?
+        assert cell.to_u64() == want_u64
+        let valid: CellIndex = CellIndex.from_u64(want_u64)?
+        assert valid == cell
+        // Round-trip centroid back to cell
+        let ctr: LatLng = cell.to_latlng()
+        let rt: CellIndex = ctr.to_cell(Resolution.from_u8(res_u8)?)
+        assert rt == cell
+        i = i + 1u64
+    }
+}
+
+test "world cities, poles, and antimeridian across all 16 resolutions" {
+    // San Francisco, Paris, Sao Paulo, London, Tokyo, North Pole, South Pole, Antimeridian
+    let pts: [(f64, f64); 8] = [
+        (37.775938728915946, -122.41795063018799),
+        (48.864716, 2.349014),
+        (-23.55052, -46.633308),
+        (51.507351, -0.127758),
+        (35.676192, 139.650311),
+        (89.9999, 0.0),
+        (-89.9999, 135.0),
+        (0.0, 179.9999),
+    ]
+
+    // Known SF H3 res-9 index (classic Uber H3 README example)
+    let sf9: CellIndex = latlng_to_cell(37.775938728915946, -122.41795063018799, 9u8)?
+    assert sf9.to_hex() == "8928308280fffff"
+    assert CellIndex.from_hex("8928308280fffff")? == sf9
+
+    // Paris (48.864716, 2.349014) -> res 10 cell in Paris res-7 parent 0x871fb4662ffffff
+    let paris10: CellIndex = latlng_to_cell(48.864716, 2.349014, 10u8)?
+    assert paris10.to_u64() == 0x8a1fb4662d47fffu64
+    assert paris10.parent(Resolution.from_u8(7u8)?) == .Some(CellIndex.from_u64(0x871fb4662ffffffu64)?)
+    let paris_ctr: LatLng = CellIndex.from_u64(0x8a1fb46622dffffu64)?.to_latlng()
+    assert paris_ctr.to_cell(Resolution.from_u8(10u8)?) == CellIndex.from_u64(0x8a1fb46622dffffu64)?
+
+    let p: u64 = 0u64
+    while p < 8u64 {
+        let ll: LatLng = LatLng.from_degrees(pts[p].0, pts[p].1)?
+        let idxer: LatLngIndexer = LatLngIndexer.new(ll)
+        let r: u8 = 0u8
+        while r <= 15u8 {
+            let res: Resolution = Resolution.from_u8(r)?
+            let c1: CellIndex = ll.to_cell(res)
+            let c2: CellIndex = idxer.to_cell(res)
+            assert c1 == c2
+            assert is_valid_cell(c1.to_u64())
+            assert c1.resolution() == res
+            // Centroid maps back to the exact same cell
+            let ctr: LatLng = c1.to_latlng()
+            assert ctr.to_cell(res) == c1
+            r = r + 1u8
+        }
+        p = p + 1u64
+    }
+}
+
+test "strict 64-bit CellIndex validation (upstream is_valid_cell.rs parity)" {
+    let valid_cells: [u64; 18] = [
+        0x8075fffffffffffu64,
+        0x81757ffffffffffu64,
+        0x82754ffffffffffu64,
+        0x83754efffffffffu64,
+        0x84754a9ffffffffu64,
+        0x85754e67fffffffu64,
+        0x86754e64fffffffu64,
+        0x87754e64dffffffu64,
+        0x88754e6499fffffu64,
+        0x89754e64993ffffu64,
+        0x8a754e64992ffffu64,
+        0x8b754e649929fffu64,
+        0x8c754e649929dffu64,
+        0x8d754e64992d6ffu64,
+        0x8e754e64992d6dfu64,
+        0x8f754e64992d6d8u64,
+        0x81887ffffffffffu64, // hexagon with K direction (valid)
+        0x8804000011fffffu64, // hexagon with 0..011 (valid)
+    ]
+    let i: u64 = 0u64
+    while i < 18u64 {
+        assert is_valid_cell(valid_cells[i])
+        let c: CellIndex = CellIndex.from_u64(valid_cells[i])?
+        assert c.to_u64() == valid_cells[i]
+        i = i + 1u64
+    }
+
+    let invalid_cells: [u64; 13] = [
+        0u64,
+        0x88c2bae305336bffu64, // high bit set
+        0x28c2bae305336bffu64, // invalid mode
+        0x0ac2bae305336bffu64, // tainted reserved bits
+        0x080fffffffffffffu64, // invalid base cell (> 121)
+        0x08c2bee305336bffu64, // unexpected unused first
+        0x08c2bae33d336bffu64, // unexpected unused middle
+        0x08c2bae305336fffu64, // unexpected unused last
+        0x08c0fae305336affu64, // missing unused first
+        0x08c0fae305336fefu64, // missing unused middle
+        0x081757fffffffffeu64, // missing unused last
+        0x081087ffffffffffu64, // deleted pentagon subsequence 1
+        0x08808000011fffffu64, // deleted pentagon subsequence 2
+    ]
+    let j: u64 = 0u64
+    while j < 13u64 {
+        assert !is_valid_cell(invalid_cells[j])
+        j = j + 1u64
+    }
+
+    // Hex parsing & formatting
+    let c: CellIndex = CellIndex.from_hex("8a1fb46622dffff")?
+    assert c.to_u64() == 0x8a1fb46622dffffu64
+    assert c.to_hex() == "8a1fb46622dffff"
+    let c_upper: CellIndex = CellIndex.from_hex("8A1FB46622DFFFF")?
+    assert c_upper == c
+    let bad_hex: Result<CellIndex, H3Error> = try CellIndex.from_hex("not_hex!")
+    assert bad_hex.is_err()
+    let empty_hex: Result<CellIndex, H3Error> = try CellIndex.from_hex("")
+    assert empty_hex.is_err()
+}
+
+test "all 12 pentagons across all 16 resolutions (0..=15)" {
+    let r: u8 = 0u8
+    while r <= 15u8 {
+        let res: Resolution = Resolution.from_u8(r)?
+        let pents: Vec<CellIndex> = res.pentagons()
+        assert pents.len() == 12u64
+        let i: u64 = 0u64
+        while i < 12u64 {
+            let p: CellIndex = pents[i]
+            assert is_valid_cell(p.to_u64())
+            assert p.is_pentagon()
+            assert p.resolution() == res
+            assert p.max_face_count() == 5u64
+            let faces: FaceSet = p.icosahedron_faces()
+            assert faces.len() == 5u64
+            let bnd: Boundary = p.boundary()
+            // Class II pentagons have 5 vertices; Class III pentagons cross 5 icosahedron edges -> 10 vertices
+            if res.is_class3() {
+                assert bnd.len() == 10u64
+            } else {
+                assert bnd.len() == 5u64
+            }
+            assert p.area_km2() > 0.0
+            let ctr: LatLng = p.to_latlng()
+            assert ctr.to_cell(res) == p
+            if r > 0u8 {
+                let par: CellIndex = p.parent(Resolution.from_u8(r - 1u8)?) ?? p
+                assert par.is_pentagon()
+                assert (par.center_child(res) ?? par) == p
+            }
+            if r < 15u8 {
+                let nxt: Resolution = Resolution.from_u8(r + 1u8)?
+                assert p.children_count(nxt) == 6u64
+                let ch: Vec<CellIndex> = p.children(nxt)
+                assert ch.len() == 6u64
+                assert ch[0u64].is_pentagon()
+                let k: u64 = 1u64
+                while k < 6u64 {
+                    assert !ch[k].is_pentagon()
+                    k = k + 1u64
+                }
+            }
+            i = i + 1u64
+        }
+        r = r + 1u8
+    }
+}
+
+test "h3o doc-test exact parity: inspection, hierarchy, area, faces, distance, ordering" {
+    let idx: CellIndex = CellIndex.from_u64(0x8a1fb46622dffffu64)?
+    assert idx.resolution().to_u8() == 10u8
+    assert idx.base_cell().to_u8() == 15u8
+    assert !idx.is_pentagon()
+    assert idx.max_face_count() == 2u64
+    assert idx.direction_at(Resolution.from_u8(5u8)?) == .Some(Direction.from_u8(DIR_K)?)
+    assert idx.direction_at(Resolution.from_u8(0u8)?) == .None
+    assert idx.direction_at(Resolution.from_u8(11u8)?) == .None
+
+    assert idx.parent(Resolution.from_u8(5u8)?) == .Some(CellIndex.from_u64(0x851fb467fffffffu64)?)
+    assert idx.parent(Resolution.from_u8(12u8)?) == .None
+    assert idx.center_child(Resolution.from_u8(15u8)?) == .Some(CellIndex.from_u64(0x8f1fb46622d8000u64)?)
+    assert idx.center_child(Resolution.from_u8(5u8)?) == .None
+    assert idx.children_count(Resolution.from_u8(15u8)?) == 16_807u64
+    assert idx.child_position(Resolution.from_u8(8u8)?) == .Some(24u64)
+    assert idx.child_position(Resolution.from_u8(12u8)?) == .None
+
+    let p8: CellIndex = CellIndex.from_u64(0x881fb46623fffffu64)?
+    assert p8.child_at_position(24u64, Resolution.from_u8(10u8)?) == .Some(idx)
+    assert p8.child_at_position(24u64, Resolution.from_u8(5u8)?) == .None
+
+    // Exact area parity with h3o doc-test
+    assert (idx.area_rads2() - 3.3032558516982826e-10).abs() < 1.0e-12
+    assert (idx.area_km2() - 0.013407827139722947).abs() < 1.0e-11
+    assert (idx.area_m2() - 13407.827139722947).abs() < 1.0e-5
+
+    // Exact icosahedron face parity
+    let sf9_face: CellIndex = CellIndex.from_u64(0x89283470803ffffu64)?
+    let fs: FaceSet = sf9_face.icosahedron_faces()
+    assert fs.len() == 1u64
+    assert fs.contains(Face.from_u8(7u8)?)
+
+    // Exact Haversine great-circle distance parity with h3o doc-test
+    let paris: LatLng = LatLng.from_degrees(48.864716, 2.349014)?
+    let shanghai: LatLng = LatLng.from_degrees(31.224361, 121.469170)?
+    assert (paris.distance_rads(shanghai) - 1.453859220532047).abs() < 1.0e-12
+    assert (paris.distance_km(shanghai) - 9262.547534054209).abs() < 1.0e-8
+
+    // Direction_at all 15 positions (upstream cell_tests.rs)
+    let c12: CellIndex = CellIndex.from_u64(0x8c2bae305336bffu64)?
+    assert c12.resolution().to_u8() == 12u8
+    let exp_dirs: [u8; 12] = [6u8, 5u8, 6u8, 1u8, 4u8, 0u8, 5u8, 1u8, 4u8, 6u8, 6u8, 5u8]
+    let d: u64 = 0u64
+    while d < 12u64 {
+        assert c12.direction_at(Resolution.from_u8((d + 1u64).to_u8())?) == .Some(Direction.from_u8(exp_dirs[d])?)
+        d = d + 1u64
+    }
+
+    // Hierarchical ordering (upstream cell_tests.rs)
+    let ca: CellIndex = CellIndex.from_u64(0x8a194e699ab7fffu64)?
+    let cb: CellIndex = CellIndex.from_u64(0x89194e69d4fffffu64)?
+    assert ca < cb
+
+    // first / last / succ / pred at res 0 and res 1
+    let r0: Resolution = Resolution.from_u8(0u8)?
+    let r1: Resolution = Resolution.from_u8(1u8)?
+    let base: Vec<CellIndex> = CellIndex.base_cells()
+    assert base.len() == 122u64
+    assert base[0u64] == CellIndex.first(r0)
+    assert base[121u64] == CellIndex.last(r0)
+    assert base[0u64].pred() == .None
+    assert base[121u64].succ() == .None
+
+    // Walk all 842 cells at res 1 via succ and verify exact count
+    let cur: CellIndex = CellIndex.first(r1)
+    let walked: u64 = 1u64
+    while cur.succ() is .Some(nxt) {
+        assert nxt.pred() == .Some(cur)
+        assert cur < nxt
+        cur = nxt
+        walked = walked + 1u64
+    }
+    assert walked == r1.cell_count()
+    assert cur == CellIndex.last(r1)
+}
+
+test "first_axe across all 15 resolution positions (upstream bits_tests.rs)" {
+    assert bits_first_axe(0x8f2800000000000u64) == 0u8
+    assert bits_first_axe(0x8029fffffffffffu64) == 0u8
+    assert bits_first_axe(0x832800fffffffffu64) == 0u8
+
+    let samples: [(u64, u8); 15] = [
+        (0x8f287478ab9c2abu64, 1u8),
+        (0x8f283478ab9c2abu64, 6u8),
+        (0x8f280478ab9c2abu64, 4u8),
+        (0x8f280078ab9c2abu64, 3u8),
+        (0x8f280018ab9c2abu64, 6u8),
+        (0x8f280000ab9c2abu64, 1u8),
+        (0x8f2800002b9c2abu64, 2u8),
+        (0x8f2800000b9c2abu64, 5u8),
+        (0x8f280000019c2abu64, 6u8),
+        (0x8f280000001c2abu64, 3u8),
+        (0x8f28000000042abu64, 4u8),
+        (0x8f28000000002abu64, 1u8),
+        (0x8f28000000000abu64, 2u8),
+        (0x8f280000000002bu64, 5u8),
+        (0x8f2800000000003u64, 3u8),
+    ]
+    let i: u64 = 0u64
+    while i < 15u64 {
+        assert bits_first_axe(samples[i].0) == samples[i].1
+        i = i + 1u64
+    }
+}
+
+test "compact_cells and uncompact_cells (hexagons, pentagons, grid_disk, errors)" {
+    // 1. All 7 children of a res-0 hexagon compact to single res-0 parent
+    let bc0: CellIndex = CellIndex.from_u64(0x8001fffffffffffu64)?
+    let ch1: Vec<CellIndex> = bc0.children(Resolution.from_u8(1u8)?)
+    assert ch1.len() == 7u64
+    let comp1: Vec<CellIndex> = compact_cells(ch1.view_of())?
+    assert comp1.len() == 1u64
+    assert comp1[0u64] == bc0
+    let uncomp1: Vec<CellIndex> = uncompact_cells(comp1.view_of(), Resolution.from_u8(1u8)?)?
+    assert uncomp1 == ch1
+
+    // 2. All 41 res-2 children of a pentagon compact to single res-0 pentagon
+    let pent0: CellIndex = CellIndex.from_u64(0x8009fffffffffffu64)?
+    assert pent0.is_pentagon()
+    let ch_p2: Vec<CellIndex> = pent0.children(Resolution.from_u8(2u8)?)
+    assert ch_p2.len() == 41u64
+    let comp_p: Vec<CellIndex> = compact_cells(ch_p2.view_of())?
+    assert comp_p.len() == 1u64
+    assert comp_p[0u64] == pent0
+    let uncomp_p: Vec<CellIndex> = uncompact_cells(comp_p.view_of(), Resolution.from_u8(2u8)?)?
+    assert uncomp_p == ch_p2
+
+    // 3. Large grid_disk(4) compacts and uncompacts losslessly
+    let origin: CellIndex = CellIndex.from_u64(0x89283470c27ffffu64)?
+    let disk: Vec<CellIndex> = origin.grid_disk(4u32)
+    assert disk.len() == 61u64
+    let comp_d: Vec<CellIndex> = compact_cells(disk.view_of())?
+    assert comp_d.len() < disk.len()
+    let uncomp_d: Vec<CellIndex> = uncompact_cells(comp_d.view_of(), Resolution.from_u8(9u8)?)?
+    disk.sort()
+    uncomp_d.sort()
+    assert uncomp_d == disk
+
+    // 4. Error cases: duplicate & heterogeneous resolution
+    let dup: [CellIndex; 2] = [origin, origin]
+    let e_dup: Result<Vec<CellIndex>, H3Error> = try compact_cells(dup)
+    assert e_dup.is_err()
+
+    let het: [CellIndex; 2] = [bc0, origin]
+    let e_het: Result<Vec<CellIndex>, H3Error> = try compact_cells(het)
+    assert e_het.is_err()
+
+    // 5. Empty input
+    let empty: Vec<CellIndex> = compact_cells([])?
+    assert empty.is_empty()
+}
+
+test "from_raw_parts and pentagon child_position/child_at_position round-trip" {
+    let dirs: [Direction; 3] = [
+        Direction.from_u8(DIR_K)?,
+        Direction.from_u8(DIR_CENTER)?,
+        Direction.from_u8(DIR_IJ)?,
+    ]
+    let c: CellIndex = CellIndex.from_raw_parts(BaseCell.from_u8(42u8)?, dirs)?
+    assert c.base_cell().to_u8() == 42u8
+    assert c.resolution().to_u8() == 3u8
+    assert c.direction_at(Resolution.from_u8(1u8)?) == .Some(dirs[0u64])
+    assert c.direction_at(Resolution.from_u8(2u8)?) == .Some(dirs[1u64])
+    assert c.direction_at(Resolution.from_u8(3u8)?) == .Some(dirs[2u64])
+
+    // Pentagon with leading K must be rejected
+    let bad_pent: Result<CellIndex, H3Error> = try CellIndex.from_raw_parts(BaseCell.from_u8(4u8)?, dirs)
+    assert bad_pent.is_err()
+
+    // Pentagon children_at_position <-> child_position bijective across all 41 res-2 children
+    let p0: CellIndex = CellIndex.from_u64(0x8009fffffffffffu64)?
+    let r0: Resolution = Resolution.from_u8(0u8)?
+    let r2: Resolution = Resolution.from_u8(2u8)?
+    let ch: Vec<CellIndex> = p0.children(r2)
+    let i: u64 = 0u64
+    while i < ch.len() {
+        let at: CellIndex = p0.child_at_position(i, r2) ?? p0
+        assert at == ch[i]
+        assert at.child_position(r0) == .Some(i)
+        i = i + 1u64
+    }
+}

@@ -1,0 +1,649 @@
+/// Core Uber H3 v4 value types: `Resolution`, `BaseCell`, `Direction`, `Face`, `FaceSet`,
+/// `LatLng`, `Boundary`, `CoordIJ`, `CoordIJK`, `CoordCube`, `FaceIJK`, `LocalIJ`, `LocalIJK`,
+/// `CellIndex`, `DirectedEdgeIndex`, and `VertexIndex`.
+namespace h3_hex
+
+/// H3 grid resolution (`0..=15`).
+@derive(Copy, Eq, Hash, Ord, Show)
+pub struct Resolution {
+    /// Resolution level in `0..=15`.
+    pub value: u8,
+}
+
+/// Construct a validated `Resolution` from `0..=15`.
+@inline
+pub fn Resolution.from_u8(v: u8) -> Resolution fails { H3Error } {
+    if v > MAX_RESOLUTION {
+        fail .InvalidResolution { value: v }
+    }
+    Resolution { value: v }
+}
+
+/// Construct a `Resolution` internally (caller guarantees `v <= 15`).
+@inline
+priv fn res_unchecked(v: u8) -> Resolution {
+    Resolution { value: v }
+}
+
+/// Return the raw `u8` resolution value (`0..=15`).
+@inline
+pub fn Resolution.to_u8(r: Resolution) -> u8 {
+    r.value
+}
+
+/// Return `true` if `r` is a Class III (odd) resolution.
+@inline
+pub fn Resolution.is_class3(r: Resolution) -> bool {
+    (r.value & 1u8) == 1u8
+}
+
+/// Return the next finer resolution, or `.None` at resolution 15.
+@inline
+pub fn Resolution.succ(r: Resolution) -> Option<Resolution> {
+    if r.value < MAX_RESOLUTION {
+        .Some(Resolution { value: r.value + 1u8 })
+    } else {
+        .None
+    }
+}
+
+/// Return the next coarser resolution, or `.None` at resolution 0.
+@inline
+pub fn Resolution.pred(r: Resolution) -> Option<Resolution> {
+    if r.value > 0u8 {
+        .Some(Resolution { value: r.value - 1u8 })
+    } else {
+        .None
+    }
+}
+
+/// Average hexagon area in square radians at resolution `r` (excludes pentagons).
+@inline
+pub fn Resolution.area_rads2(r: Resolution) -> f64 {
+    RES_AREA_RADS2[r.value.to_u64()]
+}
+
+/// Average hexagon area in square kilometers at resolution `r` (excludes pentagons).
+@inline
+pub fn Resolution.area_km2(r: Resolution) -> f64 {
+    RES_AREA_KM2[r.value.to_u64()]
+}
+
+/// Average hexagon area in square meters at resolution `r` (excludes pentagons).
+@inline
+pub fn Resolution.area_m2(r: Resolution) -> f64 {
+    RES_AREA_M2[r.value.to_u64()]
+}
+
+/// Average hexagon edge length in radians at resolution `r` (excludes pentagons).
+@inline
+pub fn Resolution.edge_length_rads(r: Resolution) -> f64 {
+    RES_EDGE_LEN_RADS[r.value.to_u64()]
+}
+
+/// Average hexagon edge length in kilometers at resolution `r` (excludes pentagons).
+@inline
+pub fn Resolution.edge_length_km(r: Resolution) -> f64 {
+    RES_EDGE_LEN_KM[r.value.to_u64()]
+}
+
+/// Average hexagon edge length in meters at resolution `r` (excludes pentagons).
+@inline
+pub fn Resolution.edge_length_m(r: Resolution) -> f64 {
+    RES_EDGE_LEN_M[r.value.to_u64()]
+}
+
+/// Total number of unique H3 cells at resolution `r` (`2 + 120 * 7^r`).
+@inline
+pub fn Resolution.cell_count(r: Resolution) -> u64 {
+    RES_CELL_COUNT[r.value.to_u64()]
+}
+
+/// Number of pentagons at every resolution (`12`).
+@inline
+pub fn Resolution.pentagon_count() -> u8 {
+    NUM_PENTAGONS
+}
+
+// --- BaseCell ---
+
+/// One of the 122 resolution-0 base cells (`0..=121`).
+@derive(Copy, Eq, Hash, Ord, Show)
+pub struct BaseCell {
+    /// Base cell number in `0..=121`.
+    pub value: u8,
+}
+
+/// Construct a validated `BaseCell` from `0..=121`.
+@inline
+pub fn BaseCell.from_u8(v: u8) -> BaseCell fails { H3Error } {
+    if v > MAX_BASE_CELL {
+        fail .InvalidBaseCell { value: v }
+    }
+    BaseCell { value: v }
+}
+
+@inline
+priv fn bc_unchecked(v: u8) -> BaseCell {
+    BaseCell { value: v }
+}
+
+/// Return the raw `u8` base cell number (`0..=121`).
+@inline
+pub fn BaseCell.to_u8(b: BaseCell) -> u8 {
+    b.value
+}
+
+/// Total number of base cells (`122`).
+@inline
+pub fn BaseCell.count() -> u8 {
+    122u8
+}
+
+/// Return `true` if this base cell is one of the 12 pentagons.
+@inline
+pub fn BaseCell.is_pentagon(b: BaseCell) -> bool {
+    base_cell_is_pentagon_u8(b.value)
+}
+
+/// Return `true` if this base cell is a polar pentagon (`4` or `117`).
+@inline
+priv fn bc_is_polar_pentagon(b: BaseCell) -> bool {
+    b.value == 4u8 || b.value == 117u8
+}
+
+/// Return `true` if `face` is one of the CW-offset faces of this pentagonal base cell.
+@inline
+priv fn bc_is_cw_offset(b: BaseCell, face: u8) -> bool {
+    let idx: u64 = b.value.to_u64()
+    BASE_CELL_CW_OFFSET_1[idx] == face || BASE_CELL_CW_OFFSET_2[idx] == face
+}
+
+/// Return the number of 60-deg CCW rotations for this base cell on `face`.
+@inline
+priv fn bc_rotation_count(b: BaseCell, face: u8) -> u8 {
+    let shift: u64 = face.to_u64() * 3u64
+    ((BASE_CELL_ROTATIONS[b.value.to_u64()] >> shift) & 7u64).to_u8()
+}
+
+/// Return the index (`0..=11`) of this pentagonal base cell in `PENTAGON_DIRECTION_FACES`.
+priv fn bc_pentagon_index(b: BaseCell) -> u64 {
+    let v: u64 = b.value.to_u64()
+    if v < 64u64 {
+        let mask: u64 = (1u64 << v) - 1u64
+        (BASE_PENTAGONS_LO & mask).popcount()
+    } else {
+        let lo_cnt: u64 = BASE_PENTAGONS_LO.popcount()
+        let mask: u64 = (1u64 << (v - 64u64)) - 1u64
+        lo_cnt + (BASE_PENTAGONS_HI & mask).popcount()
+    }
+}
+
+/// Return the neighboring base cell in `dir` (`0..=6`), or `.None` on deleted pentagon K axis.
+@inline
+priv fn bc_neighbor(b: BaseCell, dir: u8) -> Option<BaseCell> {
+    let v: u8 = BASE_CELL_NEIGHBORS[b.value.to_u64() * 7u64 + dir.to_u64()]
+    if v == 255u8 {
+        .None
+    } else {
+        .Some(BaseCell { value: v })
+    }
+}
+
+/// Return the 60-deg CCW rotation count when stepping from `b` in direction `dir`.
+@inline
+priv fn bc_neighbor_rotation(b: BaseCell, dir: u8) -> u8 {
+    BASE_CELL_NEIGHBOR_ROTS[b.value.to_u64() * 7u64 + dir.to_u64()]
+}
+
+/// Return the direction (`0..=6`) from `b` to neighboring base cell `neighbor`, or `.None`.
+priv fn bc_direction_to(b: BaseCell, neighbor: BaseCell) -> Option<u8> {
+    let base: u64 = b.value.to_u64() * 7u64
+    let target: u8 = neighbor.value
+    let d: u64 = 0u64
+    while d < 7u64 {
+        if BASE_CELL_NEIGHBORS[base + d] == target {
+            return .Some(d.to_u8())
+        }
+        d = d + 1u64
+    }
+    .None
+}
+
+// --- Direction ---
+
+/// Direction digit (`0..=6`) in an H3 index: Center=0, K=1, J=2, JK=3, I=4, IK=5, IJ=6.
+@derive(Copy, Eq, Hash, Ord, Show)
+pub struct Direction {
+    /// Raw direction digit `0..=6`.
+    pub value: u8,
+}
+
+pub const DIR_CENTER: u8 = 0u8
+pub const DIR_K: u8 = 1u8
+pub const DIR_J: u8 = 2u8
+pub const DIR_JK: u8 = 3u8
+pub const DIR_I: u8 = 4u8
+pub const DIR_IK: u8 = 5u8
+pub const DIR_IJ: u8 = 6u8
+
+/// Construct a validated `Direction` from `0..=6`.
+@inline
+pub fn Direction.from_u8(v: u8) -> Direction fails { H3Error } {
+    if v > 6u8 {
+        fail .InvalidDirection { value: v }
+    }
+    Direction { value: v }
+}
+
+/// Return the raw `u8` direction value (`0..=6`).
+@inline
+pub fn Direction.to_u8(d: Direction) -> u8 {
+    d.value
+}
+
+// --- Face & FaceSet ---
+
+/// An icosahedron face (`0..=19`).
+@derive(Copy, Eq, Hash, Ord, Show)
+pub struct Face {
+    /// Face index in `0..=19`.
+    pub value: u8,
+}
+
+/// Construct a validated icosahedron `Face` (`0..=19`).
+@inline
+pub fn Face.from_u8(v: u8) -> Face fails { H3Error } {
+    if v >= 20u8 {
+        fail .InvalidFace { value: v }
+    }
+    Face { value: v }
+}
+
+/// Compact bitset of icosahedron faces intersected by a cell.
+@derive(Copy, Eq, Hash, Show)
+pub struct FaceSet {
+    /// Bit `f` is set iff face `f` (`0..=19`) is in the set.
+    pub mask: u32,
+}
+
+/// Empty face set.
+@inline
+pub fn FaceSet.new() -> FaceSet {
+    FaceSet { mask: 0u32 }
+}
+
+/// Insert face `f` (`0..=19`) into the set.
+@inline
+priv fn faceset_insert_u8(mut s: FaceSet, f: u8) {
+    s.mask = s.mask | (1u32 << f.to_u32())
+}
+
+/// Number of faces in the set.
+@inline
+pub fn FaceSet.len(s: FaceSet) -> u64 {
+    s.mask.popcount().to_u64()
+}
+
+/// Return `true` if the face set is empty.
+@inline
+pub fn FaceSet.is_empty(s: FaceSet) -> bool {
+    s.mask == 0u32
+}
+
+/// Return `true` if face `f` is in the set.
+@inline
+pub fn FaceSet.contains(s: FaceSet, f: Face) -> bool {
+    (s.mask & (1u32 << f.value.to_u32())) != 0u32
+}
+
+/// Write all faces in ascending order into `out` (at most 5 for pentagons, 2 for hexagons).
+pub fn FaceSet.write_into(s: FaceSet, mut out: [Face]) -> u64 fails { H3Error } {
+    let needed: u64 = s.len()
+    if out.len() < needed {
+        fail .BufferTooSmall { needed, available: out.len() }
+    }
+    let w: u64 = 0u64
+    let f: u8 = 0u8
+    while f < 20u8 {
+        if ((s.mask >> f.to_u32()) & 1u32) != 0u32 {
+            out[w] = Face { value: f }
+            w = w + 1u64
+        }
+        f = f + 1u8
+    }
+    w
+}
+
+/// Collect all faces in ascending order into a `Vec<Face>`.
+pub fn FaceSet.to_vec(s: FaceSet) -> Vec<Face> {
+    let out: Vec<Face> = Vec.with_capacity<Face>(s.len())
+    let f: u8 = 0u8
+    while f < 20u8 {
+        if ((s.mask >> f.to_u32()) & 1u32) != 0u32 {
+            out.push(Face { value: f })
+        }
+        f = f + 1u8
+    }
+    out
+}
+
+// --- LatLng & Boundary ---
+
+/// Geographic coordinate stored internally in radians (WGS84 authalic sphere).
+@derive(Copy, Eq, Show)
+pub struct LatLng {
+    /// Latitude in radians.
+    pub lat: f64,
+    /// Longitude in radians.
+    pub lng: f64,
+}
+
+/// Construct a validated `LatLng` from decimal degrees.
+@inline
+pub fn LatLng.from_degrees(lat_deg: f64, lng_deg: f64) -> LatLng fails { H3Error } {
+    LatLng.from_radians(lat_deg * DEG_TO_RAD, lng_deg * DEG_TO_RAD)?
+}
+
+/// Construct a validated `LatLng` from radians.
+@inline
+pub fn LatLng.from_radians(lat_rad: f64, lng_rad: f64) -> LatLng fails { H3Error } {
+    if !lat_rad.is_finite() || !lng_rad.is_finite() {
+        fail .InvalidLatLng { lat: lat_rad, lng: lng_rad }
+    }
+    LatLng { lat: lat_rad, lng: lng_rad }
+}
+
+/// Latitude in decimal degrees.
+@inline
+pub fn LatLng.lat_deg(ll: LatLng) -> f64 {
+    ll.lat * RAD_TO_DEG
+}
+
+/// Longitude in decimal degrees.
+@inline
+pub fn LatLng.lng_deg(ll: LatLng) -> f64 {
+    ll.lng * RAD_TO_DEG
+}
+
+/// Latitude in radians.
+@inline
+pub fn LatLng.lat_rad(ll: LatLng) -> f64 {
+    ll.lat
+}
+
+/// Longitude in radians.
+@inline
+pub fn LatLng.lng_rad(ll: LatLng) -> f64 {
+    ll.lng
+}
+
+/// Return `(lat_deg, lng_deg)` in decimal degrees.
+@inline
+pub fn LatLng.to_degrees(ll: LatLng) -> (f64, f64) {
+    (ll.lat * RAD_TO_DEG, ll.lng * RAD_TO_DEG)
+}
+
+/// Approximate equality within H3's standard ~0.1 mm (`EPSILON_RAD`) tolerance.
+@inline
+pub fn LatLng.approx_eq(a: LatLng, b: LatLng) -> bool {
+    (a.lat - b.lat).abs() <= EPSILON_RAD && (a.lng - b.lng).abs() <= EPSILON_RAD
+}
+
+/// Great-circle distance in radians using the Haversine formula (matches Uber H3 / h3o).
+@inline
+pub fn LatLng.distance_rads(a: LatLng, b: LatLng) -> f64 {
+    let sin_lat: f64 = ((b.lat - a.lat) * 0.5).sin()
+    let sin_lng: f64 = ((b.lng - a.lng) * 0.5).sin()
+    let h: f64 = sin_lat * sin_lat + a.lat.cos() * b.lat.cos() * sin_lng * sin_lng
+    let h_clamped: f64 = if h > 1.0 { 1.0 } else if h < 0.0 { 0.0 } else { h }
+    2.0 * h_clamped.sqrt().atan2((1.0 - h_clamped).sqrt())
+}
+
+/// Great-circle distance in kilometers using the WGS84 authalic Earth radius.
+@inline
+pub fn LatLng.distance_km(a: LatLng, b: LatLng) -> f64 {
+    a.distance_rads(b) * EARTH_RADIUS_KM
+}
+
+/// Great-circle distance in meters using the WGS84 authalic Earth radius.
+@inline
+pub fn LatLng.distance_m(a: LatLng, b: LatLng) -> f64 {
+    a.distance_km(b) * 1000.0
+}
+
+/// Convenience free function for great-circle distance in kilometers.
+@inline
+pub fn great_circle_distance_km(a: LatLng, b: LatLng) -> f64 {
+    a.distance_km(b)
+}
+
+/// Convenience free function for great-circle distance in radians.
+@inline
+pub fn great_circle_distance_rads(a: LatLng, b: LatLng) -> f64 {
+    a.distance_rads(b)
+}
+
+/// Stack-allocated cell or directed-edge boundary (CCW order, up to 10 vertices including Class III distortion vertices).
+@derive(Eq, Show)
+pub struct Boundary {
+    /// Fixed backing array of vertices in radians.
+    pub points: [LatLng; 10],
+    /// Number of valid vertices (`2..=10`).
+    pub count: u8,
+}
+
+/// Empty boundary.
+@inline
+pub fn Boundary.new() -> Boundary {
+    let z: LatLng = LatLng { lat: 0.0, lng: 0.0 }
+    Boundary { points: [z; 10], count: 0u8 }
+}
+
+@inline
+priv fn boundary_push(mut b: Boundary, pt: LatLng) {
+    b.points[b.count.to_u64()] = pt
+    b.count = b.count + 1u8
+}
+
+/// Number of vertices in the boundary.
+@inline
+pub fn Boundary.len(b: Boundary) -> u64 {
+    b.count.to_u64()
+}
+
+/// Return vertex at index `i`, or `.None` if out of range.
+@inline
+pub fn Boundary.get(b: Boundary, i: u64) -> Option<LatLng> {
+    if i < b.count.to_u64() {
+        .Some(b.points[i])
+    } else {
+        .None
+    }
+}
+
+/// Collect vertices into a `Vec<LatLng>`.
+pub fn Boundary.to_vec(b: Boundary) -> Vec<LatLng> {
+    let n: u64 = b.count.to_u64()
+    let out: Vec<LatLng> = Vec.with_capacity<LatLng>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(b.points[i])
+        i = i + 1u64
+    }
+    out
+}
+
+// --- Grid & Internal Coordinates ---
+
+/// 2D IJ hexagon coordinates (axes spaced 120 deg apart).
+@derive(Copy, Eq, Hash, Ord, Show)
+pub struct CoordIJ {
+    pub i: i32,
+    pub j: i32,
+}
+
+/// Construct a `CoordIJ`.
+@inline
+pub fn CoordIJ.new(i: i32, j: i32) -> CoordIJ {
+    CoordIJ { i, j }
+}
+
+/// 3D IJK hexagon coordinates (axes spaced 120 deg apart).
+@derive(Copy, Eq, Hash, Show)
+pub struct CoordIJK {
+    pub i: i32,
+    pub j: i32,
+    pub k: i32,
+}
+
+/// Construct a `CoordIJK`.
+@inline
+pub fn CoordIJK.new(i: i32, j: i32, k: i32) -> CoordIJK {
+    CoordIJK { i, j, k }
+}
+
+/// Cube coordinates (`i + j + k == 0`) for linear grid-path interpolation.
+@derive(Copy, Eq, Show)
+pub struct CoordCube {
+    pub i: i32,
+    pub j: i32,
+    pub k: i32,
+}
+
+/// Icosahedron face index (`0..=19`) plus `IJK` coordinates on that face.
+@derive(Copy, Eq, Show)
+pub struct FaceIJK {
+    pub face: u8,
+    pub coord: CoordIJK,
+}
+
+/// 2D Cartesian vector on the hex2d tangent plane.
+@derive(Copy, Eq, Show)
+priv struct Vec2d {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// 3D unit normal vector on the Earth sphere.
+@derive(Copy, Eq, Show)
+priv struct Vec3d {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+/// Overage status when adjusting FaceIJK coordinates across icosahedron face boundaries.
+@derive(Copy, Eq, Show)
+priv enum Overage {
+    None,
+    FaceEdge,
+    NewFace,
+}
+
+// --- H3 Index Types ---
+
+/// A validated 64-bit Uber H3 v4 cell index (mode 1: hexagon or pentagon).
+@derive(Copy, Eq, Hash, Show)
+pub struct CellIndex {
+    /// Raw validated 64-bit H3 bitfield.
+    pub bits: u64,
+}
+
+/// Hierarchical `Ord` for `CellIndex` matching `h3o` (ignores resolution bits so children sort adjacent to ancestors).
+impl std.Ord for CellIndex {
+    pub fn cmp(a: CellIndex, b: CellIndex) -> std.Ordering {
+        let ca: u64 = bits_clr_res(a.bits)
+        let cb: u64 = bits_clr_res(b.bits)
+        if ca < cb {
+            .Less
+        } else if ca > cb {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
+    pub fn unordered(_c: CellIndex) -> bool { false }
+}
+
+/// Local IJ coordinates anchored by an origin `CellIndex`.
+@derive(Copy, Eq, Hash, Show)
+pub struct LocalIJ {
+    pub anchor: CellIndex,
+    pub coord: CoordIJ,
+}
+
+/// Construct a `LocalIJ`.
+@inline
+pub fn LocalIJ.new(anchor: CellIndex, coord: CoordIJ) -> LocalIJ {
+    LocalIJ { anchor, coord }
+}
+
+/// Local IJK coordinates anchored by an origin `CellIndex`.
+@derive(Copy, Eq, Show)
+priv struct LocalIJK {
+    pub anchor: CellIndex,
+    pub coord: CoordIJK,
+}
+
+/// A validated 64-bit Uber H3 v4 directed edge index (mode 2: origin -> neighboring destination).
+@derive(Copy, Eq, Hash, Show)
+pub struct DirectedEdgeIndex {
+    /// Raw validated 64-bit H3 directed edge bitfield.
+    pub bits: u64,
+}
+
+impl std.Ord for DirectedEdgeIndex {
+    pub fn cmp(a: DirectedEdgeIndex, b: DirectedEdgeIndex) -> std.Ordering {
+        let mask: u64 = 0xf80f_ffff_ffff_ffffu64
+        let ca: u64 = a.bits & mask
+        let cb: u64 = b.bits & mask
+        if ca < cb {
+            .Less
+        } else if ca > cb {
+            .Greater
+        } else {
+            let ea: u8 = bits_get_edge(a.bits)
+            let eb: u8 = bits_get_edge(b.bits)
+            if ea < eb {
+                .Less
+            } else if ea > eb {
+                .Greater
+            } else {
+                .Equal
+            }
+        }
+    }
+    pub fn unordered(_e: DirectedEdgeIndex) -> bool { false }
+}
+
+/// A validated canonical 64-bit Uber H3 v4 vertex index (mode 4).
+@derive(Copy, Eq, Hash, Show)
+pub struct VertexIndex {
+    /// Raw validated 64-bit H3 vertex bitfield.
+    pub bits: u64,
+}
+
+impl std.Ord for VertexIndex {
+    pub fn cmp(a: VertexIndex, b: VertexIndex) -> std.Ordering {
+        let mask: u64 = 0xf80f_ffff_ffff_ffffu64
+        let ca: u64 = a.bits & mask
+        let cb: u64 = b.bits & mask
+        if ca < cb {
+            .Less
+        } else if ca > cb {
+            .Greater
+        } else {
+            let va: u8 = bits_get_vertex(a.bits)
+            let vb: u8 = bits_get_vertex(b.bits)
+            if va < vb {
+                .Less
+            } else if va > vb {
+                .Greater
+            } else {
+                .Equal
+            }
+        }
+    }
+    pub fn unordered(_v: VertexIndex) -> bool { false }
+}

@@ -1,0 +1,185 @@
+/// Zero-allocation `@budget(max_heap_allocs: 0)` proofs across the entire H3 hot path,
+/// plus `std.Tape` property-based and arbitrary-input fuzzing suites.
+namespace h3_hex
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_core_happy() -> bool fails { H3Error } {
+    let r5: Resolution = Resolution.from_u8(5u8)?
+    let r9: Resolution = Resolution.from_u8(9u8)?
+    let r10: Resolution = Resolution.from_u8(10u8)?
+
+    // LatLng -> CellIndex -> LatLng + LatLngIndexer
+    let ll: LatLng = LatLng.from_degrees(48.864716, 2.349014)?
+    let cell: CellIndex = ll.to_cell(r10)
+    let idxer: LatLngIndexer = LatLngIndexer.new(ll)
+    let cell2: CellIndex = idxer.to_cell(r10)
+    let ctr: LatLng = cell.to_latlng()
+
+    // Validation + hex round-trip into fixed buffer
+    let validated: CellIndex = CellIndex.from_u64(cell.to_u64())?
+    let hex_buf: [u8; 16] = [0u8; 16]
+    let hlen: u64 = validated.to_hex_into(mut hex_buf)?
+    let parsed: CellIndex = CellIndex.from_hex_bytes(hex_buf[0u64..hlen])?
+
+    // Inspection + hierarchy
+    let res: Resolution = cell.resolution()
+    let bc: BaseCell = cell.base_cell()
+    let is_pent: bool = cell.is_pentagon()
+    let par: CellIndex = cell.parent(r5) ?? cell
+    let cc: CellIndex = par.center_child(r10) ?? par
+    let ch_buf: [CellIndex; 7] = [cell; 7]
+    let ch_n: u64 = par.children_into(Resolution.from_u8(6u8)?, mut ch_buf)?
+    let cpos: u64 = cell.child_position(r9) ?? 0u64
+    let p9: CellIndex = cell.parent(r9) ?? cell
+    let cat: CellIndex = p9.child_at_position(cpos, r10) ?? cell
+
+    // Grid traversal: hex fast path + pentagon safe stack path (k=2) + ring + distance + neighbor + LocalIJ
+    let disk_buf: [CellIndex; 19] = [cell; 19]
+    let d_hex: u64 = cell.grid_disk_into(2u32, mut disk_buf)?
+    let hex_nb: CellIndex = disk_buf[1u64]
+    let pent: CellIndex = CellIndex.from_u64(0x85080003fffffffu64)?
+    let d_pent: u64 = pent.grid_disk_into(2u32, mut disk_buf)?
+    let ring_buf: [CellIndex; 12] = [cell; 12]
+    let r_hex: u64 = cell.grid_ring_into(2u32, mut ring_buf)?
+    let nb_ok: bool = cell.is_neighbor_with(hex_nb)?
+    let dist_2: i32 = cell.grid_distance(ring_buf[0u64])?
+    let lij: LocalIJ = ring_buf[0u64].to_local_ij(cell)?
+    let rt_ij: CellIndex = CellIndex.from_local_ij(lij)?
+
+    // Geometry, faces, area, directed edge, edge length, vertex
+    let bnd: Boundary = cell.boundary()
+    let area: f64 = cell.area_km2()
+    let faces: FaceSet = cell.icosahedron_faces()
+    let edges_buf: [DirectedEdgeIndex; 6] = [DirectedEdgeIndex { bits: 0u64 }; 6]
+    let en: u64 = cell.edges_into(mut edges_buf)?
+    let elen: f64 = edge_length_km(edges_buf[0u64])
+    let v0: VertexIndex = cell.vertex(0u8) ?? VertexIndex { bits: 0u64 }
+    let vll: LatLng = v0.to_latlng()
+
+    cell == cell2
+        && parsed == cell
+        && hlen == 15u64
+        && res == r10
+        && bc.to_u8() == 15u8
+        && !is_pent
+        && cc.resolution() == r10
+        && ch_n == 7u64
+        && cat == cell
+        && d_hex == 19u64
+        && d_pent == 16u64
+        && r_hex == 12u64
+        && nb_ok
+        && dist_2 == 2i32
+        && rt_ij == ring_buf[0u64]
+        && bnd.len() == 6u64
+        && area > 0.0
+        && faces.len() >= 1u64
+        && en == 6u64
+        && elen > 0.0
+        && ctr.distance_km(vll) > 0.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_error_paths() -> bool {
+    let e1: Result<CellIndex, H3Error> = try CellIndex.from_u64(0u64)
+    let e2: Result<CellIndex, H3Error> = try CellIndex.from_u64(0x081087ffffffffffu64)
+    let e3: Result<CellIndex, H3Error> = try CellIndex.from_hex_bytes("zzzz")
+    let e4: Result<DirectedEdgeIndex, H3Error> = try DirectedEdgeIndex.from_u64(0u64)
+    let e5: Result<VertexIndex, H3Error> = try VertexIndex.from_u64(0u64)
+    let e6: Result<LatLng, H3Error> = try LatLng.from_degrees(std.f64.NAN, 0.0)
+    let e7: Result<Resolution, H3Error> = try Resolution.from_u8(16u8)
+    e1.is_err() && e2.is_err() && e3.is_err() && e4.is_err() && e5.is_err() && e6.is_err() && e7.is_err()
+}
+
+test "budget: full H3 core hot path and error paths execute with 0 heap allocations" {
+    assert zero_alloc_core_happy()?
+    assert zero_alloc_error_paths()
+}
+
+// --- std.Tape Property & Fuzz Tests ---
+
+priv fn draw_latlng(mut t: std.Tape) -> LatLng {
+    let lat_deg: f64 = t.pick(17_998_001u64).to_f64() / 100_000.0 - 89.99
+    let lng_deg: f64 = t.pick(35_998_001u64).to_f64() / 100_000.0 - 179.99
+    LatLng { lat: lat_deg * DEG_TO_RAD, lng: lng_deg * DEG_TO_RAD }
+}
+
+test "property: LatLng -> CellIndex -> to_latlng -> to_cell and parent invariants across res 0..=15" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..24u64 {
+        let ll: LatLng = draw_latlng(mut t)
+        let idxer: LatLngIndexer = LatLngIndexer.new(ll)
+        let r: u8 = t.pick(16u64).to_u8()
+        let res: Resolution = Resolution.from_u8(r)?
+        let c: CellIndex = ll.to_cell(res)
+        assert c == idxer.to_cell(res)
+        assert is_valid_cell(c.to_u64())
+        assert c.resolution() == res
+
+        let ctr: LatLng = c.to_latlng()
+        assert ctr.to_cell(res) == c
+
+        if r > 0u8 {
+            let pr: Resolution = Resolution.from_u8(r - 1u8)?
+            let par: CellIndex = c.parent(pr) ?? c
+            assert is_valid_cell(par.to_u64())
+            assert par.resolution() == pr
+            let pos: u64 = c.child_position(pr) ?? 999u64
+            assert par.child_at_position(pos, res) == .Some(c)
+        }
+    }
+}
+
+test "property: random cell grid_disk vs grid_disk_safe, neighbor symmetry, and edge reversal" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..16u64 {
+        let ll: LatLng = draw_latlng(mut t)
+        let r: u8 = t.pick(13u64).to_u8()
+        let c: CellIndex = ll.to_cell(Resolution.from_u8(r)?)
+
+        let k: u32 = t.pick(3u64).to_u32()
+        let df: Vec<CellIndex> = c.grid_disk(k)
+        let ds: Vec<CellIndex> = c.grid_disk_safe(k)
+        df.sort()
+        ds.sort()
+        assert df == ds
+
+        // All outgoing edges are valid, point to neighbors, and reverse cleanly
+        let edges: Vec<DirectedEdgeIndex> = c.edges()
+        let exp_e: u64 = if c.is_pentagon() { 5u64 } else { 6u64 }
+        assert edges.len() == exp_e
+        let i: u64 = 0u64
+        while i < edges.len() {
+            let e: DirectedEdgeIndex = edges[i]
+            let d: CellIndex = e.destination()
+            assert c.is_neighbor_with(d)?
+            assert d.is_neighbor_with(c)?
+            assert e.reverse().reverse() == e
+            i = i + 1u64
+        }
+    }
+}
+
+test "property: arbitrary u64 and byte fuzzing never traps on CellIndex/DirectedEdge/Vertex validators" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..64u64 {
+        let hi: u64 = t.pick(0x1_0000_0000u64)
+        let lo: u64 = t.pick(0x1_0000_0000u64)
+        let raw: u64 = (hi << 32u64) | lo
+        let rc: Result<CellIndex, H3Error> = try CellIndex.from_u64(raw)
+        assert rc.is_ok() == is_valid_cell(raw)
+        let re: Result<DirectedEdgeIndex, H3Error> = try DirectedEdgeIndex.from_u64(raw)
+        assert re.is_ok() == is_valid_directed_edge(raw)
+        let rv: Result<VertexIndex, H3Error> = try VertexIndex.from_u64(raw)
+        assert rv.is_ok() == is_valid_vertex(raw)
+        assert is_valid_index(raw) == (rc.is_ok() || re.is_ok() || rv.is_ok())
+
+        let n: u64 = t.pick(24u64)
+        let bs: Vec<u8> = Vec.with_capacity<u8>(n)
+        for _ in 0u64..n {
+            bs.push(t.pick(256u64).to_u8())
+        }
+        let rh: Result<CellIndex, H3Error> = try CellIndex.from_hex_bytes(bs.view_of())
+        assert rh.is_ok() || rh.is_err()
+    }
+}

@@ -1,0 +1,419 @@
+/// Directed edges (H3 mode 2), canonical vertices (H3 mode 4), edge boundaries,
+/// and exact geodesic directed-edge lengths.
+namespace h3_hex
+
+/// Number of CCW rotations of a cell's topological vertices relative to its neighbor layout.
+priv fn CellIndex.vertex_rotations(cell: CellIndex) -> u8 {
+    let fijk: FaceIJK = faceijk_from_cell(cell)
+    let bc: BaseCell = cell.base_cell()
+    let lead_dir: u8 = bits_first_axe(cell.bits)
+    let base_face: u8 = BASE_CELL_HOME_FACE[bc.value.to_u64()]
+    let ccw_rot60: u8 = bc_rotation_count(bc, fijk.face)
+
+    if bc.is_pentagon() {
+        let p_off: u64 = bc_pentagon_index(bc) * 5u64
+        let ik_face: u8 = PENTAGON_DIRECTION_FACES[p_off + 3u64] // IK = 5 -> 5 - 2 = 3
+        let jk_face: u8 = PENTAGON_DIRECTION_FACES[p_off + 1u64] // JK = 3 -> 3 - 2 = 1
+
+        if fijk.face != base_face && (bc_is_polar_pentagon(bc) || fijk.face == ik_face) {
+            ccw_rot60 = (ccw_rot60 + 1u8) % 6u8
+        }
+
+        if lead_dir == DIR_JK && fijk.face == ik_face {
+            ccw_rot60 = (ccw_rot60 + 5u8) % 6u8
+        } else if lead_dir == DIR_IK && fijk.face == jk_face {
+            ccw_rot60 = (ccw_rot60 + 1u8) % 6u8
+        }
+    }
+
+    ccw_rot60
+}
+
+/// First topological vertex number for `direction` (`1..=6`, not K on pentagon) of `origin`.
+priv fn direction_to_vertex(origin: CellIndex, direction: u8) -> u8 {
+    let is_pent: bool = origin.is_pentagon()
+    let rots: u8 = origin.vertex_rotations()
+    if is_pent {
+        let idx: u64 = (direction - 2u8).to_u64()
+        (TO_VERTEX_PENTAGON[idx] + NUM_PENT_VERTS - rots) % NUM_PENT_VERTS
+    } else {
+        let idx: u64 = (direction - 1u8).to_u64()
+        (TO_VERTEX_HEXAGON[idx] + NUM_HEX_VERTS - rots) % NUM_HEX_VERTS
+    }
+}
+
+/// Neighbor direction corresponding to topological `vertex_num` of `origin`.
+priv fn vertex_to_direction(origin: CellIndex, vertex_num: u8) -> u8 {
+    let is_pent: bool = origin.is_pentagon()
+    let rots: u8 = origin.vertex_rotations()
+    if is_pent {
+        let idx: u64 = ((vertex_num + rots) % NUM_PENT_VERTS).to_u64()
+        TO_DIRECTION_PENTAGON[idx]
+    } else {
+        let idx: u64 = ((vertex_num + rots) % NUM_HEX_VERTS).to_u64()
+        TO_DIRECTION_HEXAGON[idx]
+    }
+}
+
+// --- DirectedEdgeIndex (mode 2) ---
+
+/// Validate and construct a `DirectedEdgeIndex` from a raw 64-bit integer (zero allocations).
+pub fn DirectedEdgeIndex.from_u64(value: u64) -> DirectedEdgeIndex fails { H3Error } {
+    if bits_get_mode(value) != MODE_DIRECTED_EDGE {
+        fail .InvalidDirectedEdge { value }
+    }
+    let cell_bits: u64 = bits_clr_edge(bits_set_mode(value, MODE_CELL))
+    let origin_res: Result<CellIndex, H3Error> = try CellIndex.from_u64(cell_bits)
+    let .Ok(origin) = origin_res else {
+        fail .InvalidDirectedEdge { value }
+    }
+    let min_edge: u8 = if origin.is_pentagon() { 2u8 } else { 1u8 }
+    let edge: u8 = bits_get_edge(value)
+    if edge < min_edge || edge > 6u8 {
+        fail .InvalidDirectedEdge { value }
+    }
+    DirectedEdgeIndex { bits: value }
+}
+
+/// Return `true` if `value` is a valid 64-bit H3 `DirectedEdgeIndex`.
+@inline
+pub fn is_valid_directed_edge(value: u64) -> bool {
+    let r: Result<DirectedEdgeIndex, H3Error> = try DirectedEdgeIndex.from_u64(value)
+    r.is_ok()
+}
+
+/// Parse a `DirectedEdgeIndex` from an ASCII hexadecimal byte slice (zero allocations).
+pub fn DirectedEdgeIndex.from_hex_bytes(bs: [u8]) -> DirectedEdgeIndex fails { H3Error } {
+    let raw: u64 = parse_hex_u64(bs)?
+    DirectedEdgeIndex.from_u64(raw)?
+}
+
+/// Parse a `DirectedEdgeIndex` from a hexadecimal string.
+pub fn DirectedEdgeIndex.from_hex(s: str) -> DirectedEdgeIndex fails { H3Error } {
+    DirectedEdgeIndex.from_hex_bytes(s)?
+}
+
+/// Raw 64-bit representation.
+@inline
+pub fn DirectedEdgeIndex.to_u64(e: DirectedEdgeIndex) -> u64 {
+    e.bits
+}
+
+/// Format as lowercase hexadecimal into caller buffer (zero allocations).
+@inline
+pub fn DirectedEdgeIndex.to_hex_into(e: DirectedEdgeIndex, mut out: [u8]) -> u64 fails { H3Error } {
+    format_hex_into(e.bits, mut out)?
+}
+
+/// Format as lowercase hexadecimal string.
+pub fn DirectedEdgeIndex.to_hex(e: DirectedEdgeIndex) -> str {
+    format_hex(e.bits)
+}
+
+/// Edge number (`1..=6`; `2..=6` for pentagons).
+@inline
+pub fn DirectedEdgeIndex.edge_num(e: DirectedEdgeIndex) -> u8 {
+    bits_get_edge(e.bits)
+}
+
+/// Origin cell of the directed edge.
+@inline
+pub fn DirectedEdgeIndex.origin(e: DirectedEdgeIndex) -> CellIndex {
+    CellIndex { bits: bits_clr_edge(bits_set_mode(e.bits, MODE_CELL)) }
+}
+
+/// Destination cell of the directed edge (zero allocations).
+pub fn DirectedEdgeIndex.destination(e: DirectedEdgeIndex) -> CellIndex {
+    let dir: u8 = bits_get_edge(e.bits)
+    let origin: CellIndex = e.origin()
+    if neighbor_rotations(origin, dir, 0u8) is .Some(pair) {
+        pair.0
+    } else {
+        origin
+    }
+}
+
+/// `(origin, destination)` cell pair.
+@inline
+pub fn DirectedEdgeIndex.cells(e: DirectedEdgeIndex) -> (CellIndex, CellIndex) {
+    (e.origin(), e.destination())
+}
+
+/// Directed edge pointing from `destination` back to `origin`.
+pub fn DirectedEdgeIndex.reverse(e: DirectedEdgeIndex) -> DirectedEdgeIndex {
+    let orig: CellIndex = e.origin()
+    let dest: CellIndex = e.destination()
+    dest.edge_to(orig) ?? e
+}
+
+/// Exact coordinates defining the directed edge (2 endpoints, or 3 when crossing an icosahedron edge at Class III).
+pub fn DirectedEdgeIndex.boundary(e: DirectedEdgeIndex) -> Boundary {
+    let dir: u8 = bits_get_edge(e.bits)
+    let origin: CellIndex = e.origin()
+    let start_vert: u8 = direction_to_vertex(origin, dir)
+    let fijk: FaceIJK = faceijk_from_cell(origin)
+    let res: u8 = bits_get_res(origin.bits)
+    if origin.is_pentagon() {
+        faceijk_pentagon_boundary(fijk, res, start_vert, 2u8)
+    } else {
+        faceijk_hexagon_boundary(fijk, res, start_vert, 2u8)
+    }
+}
+
+/// Exact geodesic length of this directed edge in radians (zero allocations).
+pub fn DirectedEdgeIndex.length_rads(e: DirectedEdgeIndex) -> f64 {
+    let b: Boundary = e.boundary()
+    let n: u64 = b.count.to_u64()
+    if n < 2u64 {
+        return 0.0
+    }
+    let sum: f64 = 0.0
+    let i: u64 = 0u64
+    while i + 1u64 < n {
+        sum = sum + b.points[i].distance_rads(b.points[i + 1u64])
+        i = i + 1u64
+    }
+    sum
+}
+
+/// Exact geodesic length of this directed edge in kilometers (zero allocations).
+@inline
+pub fn DirectedEdgeIndex.length_km(e: DirectedEdgeIndex) -> f64 {
+    e.length_rads() * EARTH_RADIUS_KM
+}
+
+/// Exact geodesic length of this directed edge in meters (zero allocations).
+@inline
+pub fn DirectedEdgeIndex.length_m(e: DirectedEdgeIndex) -> f64 {
+    e.length_km() * 1000.0
+}
+
+/// Convenience free function for directed edge length in kilometers (zero allocations).
+@inline
+pub fn edge_length_km(e: DirectedEdgeIndex) -> f64 {
+    e.length_km()
+}
+
+/// Convenience free function for directed edge length in radians (zero allocations).
+@inline
+pub fn edge_length_rads(e: DirectedEdgeIndex) -> f64 {
+    e.length_rads()
+}
+
+/// Start and end canonical `VertexIndex`es of this directed edge in CCW order.
+pub fn DirectedEdgeIndex.vertexes(e: DirectedEdgeIndex) -> (VertexIndex, VertexIndex) {
+    let origin: CellIndex = e.origin()
+    let dir: u8 = bits_get_edge(e.bits)
+    let start_v: u8 = direction_to_vertex(origin, dir)
+    let num_v: u8 = if origin.is_pentagon() { NUM_PENT_VERTS } else { NUM_HEX_VERTS }
+    let end_v: u8 = (start_v + 1u8) % num_v
+    let v0: VertexIndex = origin.vertex(start_v) ?? VertexIndex { bits: 0u64 }
+    let v1: VertexIndex = origin.vertex(end_v) ?? VertexIndex { bits: 0u64 }
+    (v0, v1)
+}
+
+/// Return the directed edge from `origin` to neighboring cell `destination`, or `.None` if not neighbors.
+pub fn CellIndex.edge_to(origin: CellIndex, destination: CellIndex) -> Option<DirectedEdgeIndex> {
+    let opt_dir: Option<u8> = direction_for_neighbor(origin, destination)
+    let .Some(dir) = opt_dir else { return .None }
+    let b: u64 = bits_set_edge(bits_set_mode(origin.bits, MODE_DIRECTED_EDGE), dir)
+    .Some(DirectedEdgeIndex { bits: b })
+}
+
+/// Write all directed edges originating from `cell` in CCW order into `out` (5 for pentagons, 6 for hexagons; zero allocations).
+pub fn CellIndex.edges_into(cell: CellIndex, mut out: [DirectedEdgeIndex]) -> u64 fails { H3Error } {
+    let is_pent: bool = cell.is_pentagon()
+    let needed: u64 = if is_pent { 5u64 } else { 6u64 }
+    if out.len() < needed {
+        fail .BufferTooSmall { needed, available: out.len() }
+    }
+    let tmpl: u64 = bits_set_mode(cell.bits, MODE_DIRECTED_EDGE)
+    let i: u64 = 0u64
+    while i < needed {
+        let edge_d: u8 = if is_pent { PENTAGON_EDGE_ORDER[i] } else { HEXAGON_EDGE_ORDER[i] }
+        out[i] = DirectedEdgeIndex { bits: bits_set_edge(tmpl, edge_d) }
+        i = i + 1u64
+    }
+    needed
+}
+
+/// All directed edges originating from `cell` in CCW order (5 for pentagons, 6 for hexagons).
+pub fn CellIndex.edges(cell: CellIndex) -> Vec<DirectedEdgeIndex> {
+    let is_pent: bool = cell.is_pentagon()
+    let count: u64 = if is_pent { 5u64 } else { 6u64 }
+    let out: Vec<DirectedEdgeIndex> = Vec.with_capacity<DirectedEdgeIndex>(count)
+    let tmpl: u64 = bits_set_mode(cell.bits, MODE_DIRECTED_EDGE)
+    let i: u64 = 0u64
+    while i < count {
+        let edge_d: u8 = if is_pent { PENTAGON_EDGE_ORDER[i] } else { HEXAGON_EDGE_ORDER[i] }
+        out.push(DirectedEdgeIndex { bits: bits_set_edge(tmpl, edge_d) })
+        i = i + 1u64
+    }
+    out
+}
+
+// --- VertexIndex (mode 4) ---
+
+/// Canonical `VertexIndex` for topological vertex `vertex_num` (`0..=5`, or `0..=4` on pentagons) of `cell`.
+pub fn CellIndex.vertex(cell: CellIndex, vertex_num: u8) -> Option<VertexIndex> {
+    let is_pent: bool = cell.is_pentagon()
+    let v_count: u8 = if is_pent { NUM_PENT_VERTS } else { NUM_HEX_VERTS }
+    if vertex_num >= v_count {
+        return .None
+    }
+
+    let res: u8 = bits_get_res(cell.bits)
+    let owner: CellIndex = cell
+    let owner_vertex: u8 = vertex_num
+
+    if res == 0u8 || bits_get_dir(cell.bits, res) != DIR_CENTER {
+        let left_dir: u8 = vertex_to_direction(cell, vertex_num)
+        let opt_left: Option<(CellIndex, u8)> = neighbor_rotations(cell, left_dir, 0u8)
+        let .Some(left_pair) = opt_left else { return .None }
+        let left_cell: CellIndex = left_pair.0
+        let left_rot: u8 = left_pair.1
+
+        if left_cell < owner {
+            owner = left_cell
+        }
+
+        if res == 0u8 || bits_get_dir(left_cell.bits, res) != DIR_CENTER {
+            let right_v: u8 = (vertex_num + v_count - 1u8) % v_count
+            let right_dir: u8 = vertex_to_direction(cell, right_v)
+            let opt_right: Option<(CellIndex, u8)> = neighbor_rotations(cell, right_dir, 0u8)
+            let .Some(right_pair) = opt_right else { return .None }
+            let right_cell: CellIndex = right_pair.0
+            let right_rot: u8 = right_pair.1
+
+            if right_cell < owner {
+                owner = right_cell
+                let d: u8 = if owner.is_pentagon() {
+                    direction_for_neighbor(owner, cell) ?? DIR_J
+                } else {
+                    let off: u64 = ((REV_NEIGHBOR_DIRECTIONS_HEX[(right_dir - 1u8).to_u64()] + right_rot) % NUM_HEX_VERTS).to_u64()
+                    RING_DIRECTIONS[off]
+                }
+                owner_vertex = direction_to_vertex(owner, d)
+            }
+        }
+
+        if owner == left_cell {
+            let d: u8 = if owner.is_pentagon() {
+                direction_for_neighbor(owner, cell) ?? DIR_J
+            } else {
+                let off: u64 = ((REV_NEIGHBOR_DIRECTIONS_HEX[(left_dir - 1u8).to_u64()] + left_rot) % NUM_HEX_VERTS).to_u64()
+                RING_DIRECTIONS[off]
+            }
+            let owner_v_cnt: u8 = if owner.is_pentagon() { NUM_PENT_VERTS } else { NUM_HEX_VERTS }
+            owner_vertex = (direction_to_vertex(owner, d) + 1u8) % owner_v_cnt
+        }
+    }
+
+    let b: u64 = bits_set_vertex(bits_set_mode(owner.bits, MODE_VERTEX), owner_vertex)
+    .Some(VertexIndex { bits: b })
+}
+
+/// All canonical `VertexIndex`es of `cell` (5 for pentagons, 6 for hexagons).
+pub fn CellIndex.vertexes(cell: CellIndex) -> Vec<VertexIndex> {
+    let count: u8 = if cell.is_pentagon() { NUM_PENT_VERTS } else { NUM_HEX_VERTS }
+    let out: Vec<VertexIndex> = Vec.with_capacity<VertexIndex>(count.to_u64())
+    let v: u8 = 0u8
+    while v < count {
+        if cell.vertex(v) is .Some(vi) {
+            out.push(vi)
+        }
+        v = v + 1u8
+    }
+    out
+}
+
+/// Validate and construct a canonical `VertexIndex` from a raw 64-bit integer.
+pub fn VertexIndex.from_u64(value: u64) -> VertexIndex fails { H3Error } {
+    if bits_get_mode(value) != MODE_VERTEX {
+        fail .InvalidVertex { value }
+    }
+    let owner_bits: u64 = bits_clr_vertex(bits_set_mode(value, MODE_CELL))
+    let owner_res: Result<CellIndex, H3Error> = try CellIndex.from_u64(owner_bits)
+    let .Ok(owner) = owner_res else {
+        fail .InvalidVertex { value }
+    }
+    let v_num: u8 = bits_get_vertex(value)
+    if v_num > 5u8 {
+        fail .InvalidVertex { value }
+    }
+    let opt_canon: Option<VertexIndex> = owner.vertex(v_num)
+    let .Some(canon) = opt_canon else {
+        fail .InvalidVertex { value }
+    }
+    if canon.bits != value {
+        fail .InvalidVertex { value }
+    }
+    canon
+}
+
+/// Return `true` if `value` is a valid canonical 64-bit H3 `VertexIndex`.
+@inline
+pub fn is_valid_vertex(value: u64) -> bool {
+    let r: Result<VertexIndex, H3Error> = try VertexIndex.from_u64(value)
+    r.is_ok()
+}
+
+/// Return `true` if `value` is a valid H3 index in any mode (cell, directed edge, or vertex).
+@inline
+pub fn is_valid_index(value: u64) -> bool {
+    is_valid_cell(value) || is_valid_directed_edge(value) || is_valid_vertex(value)
+}
+
+/// Owner cell of this vertex.
+@inline
+pub fn VertexIndex.owner(v: VertexIndex) -> CellIndex {
+    CellIndex { bits: bits_clr_vertex(bits_set_mode(v.bits, MODE_CELL)) }
+}
+
+/// Vertex number (`0..=5`) on the owner cell.
+@inline
+pub fn VertexIndex.vertex_num(v: VertexIndex) -> u8 {
+    bits_get_vertex(v.bits)
+}
+
+/// Raw 64-bit representation.
+@inline
+pub fn VertexIndex.to_u64(v: VertexIndex) -> u64 {
+    v.bits
+}
+
+/// Parse a `VertexIndex` from an ASCII hexadecimal byte slice (zero allocations).
+pub fn VertexIndex.from_hex_bytes(bs: [u8]) -> VertexIndex fails { H3Error } {
+    let raw: u64 = parse_hex_u64(bs)?
+    VertexIndex.from_u64(raw)?
+}
+
+/// Parse a `VertexIndex` from a hexadecimal string.
+pub fn VertexIndex.from_hex(s: str) -> VertexIndex fails { H3Error } {
+    VertexIndex.from_hex_bytes(s)?
+}
+
+/// Format as lowercase hexadecimal into caller buffer (zero allocations).
+@inline
+pub fn VertexIndex.to_hex_into(v: VertexIndex, mut out: [u8]) -> u64 fails { H3Error } {
+    format_hex_into(v.bits, mut out)?
+}
+
+/// Format as lowercase hexadecimal string.
+pub fn VertexIndex.to_hex(v: VertexIndex) -> str {
+    format_hex(v.bits)
+}
+
+/// Geographic coordinates (`LatLng` in radians) of this vertex (zero allocations).
+pub fn VertexIndex.to_latlng(v: VertexIndex) -> LatLng {
+    let v_num: u8 = bits_get_vertex(v.bits)
+    let owner: CellIndex = v.owner()
+    let fijk: FaceIJK = faceijk_from_cell(owner)
+    let res: u8 = bits_get_res(owner.bits)
+    let b: Boundary = if owner.is_pentagon() {
+        faceijk_pentagon_boundary(fijk, res, v_num, 1u8)
+    } else {
+        faceijk_hexagon_boundary(fijk, res, v_num, 1u8)
+    }
+    b.points[0u64]
+}
