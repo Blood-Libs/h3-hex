@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>h3-hex | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="h3-hex (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Uber H3 v4 hexagonal hierarchical spatial index (res 0-15, LatLng&lt;-&gt;CellIndex,">
+  <link rel="canonical" href="https://blood-libs.github.io/h3-hex/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="h3-hex | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="h3-hex (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Uber H3 v4 hexagonal hierarchical spatial index (res 0-15, LatLng&lt;-&gt;CellIndex,">
+  <meta property="og:url" content="https://blood-libs.github.io/h3-hex/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="h3-hex | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="h3-hex (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Uber H3 v4 hexagonal hierarchical spatial index (res 0-15, LatLng&lt;-&gt;CellIndex,">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "h3-hex", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Uber H3 v4 hexagonal hierarchical spatial index (res 0-15, LatLng<->CellIndex, grid_disk, pentagons, boundary, edges, compaction)", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/h3-hex", "url": "https://blood-libs.github.io/h3-hex/", "license": "https://opensource.org/licenses/Apache-2.0", "keywords": ["blood", "blood-lang", "geospatial", "h3", "hexgrid", "spatial-index", "uber-h3", "wasm32", "zero-unsafe"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">h3-hex</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#benchmarks">Benchmarks</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/h3-hex" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>h3-hex</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Uber H3 v4 hexagonal hierarchical spatial index (res 0-15, LatLng&lt;-&gt;CellIndex, grid_disk, pentagons, boundary, edges, compaction)</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>Apache-2.0</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span><span>Tests <strong class="tnum">21/21 native passed</strong> (1.54s)</span><span>Upstream <strong>h3o 0.12.0</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/h3-hex" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/h3-hex/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/h3-hex@v0.1.0 --name h3_hex</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;h3_hex&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <p class="section-lead">Measured on AMD Ryzen 9 9950X3D (Ubuntu 24.04, Blood v0.0.26, rustc 1.101.0) with deterministic fixtures and exact FNV-1a parity checksums. Full suite in <a href="../benchmarks/">Blood-Libs Benchmarks</a>.</p>
+          <div class="bench-grid">
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native x86_64 latency</span>
+                <span class="bench-verdict is-blood">Blood 4.07x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:24.6%"></div></div><span class="bar-val">0.178 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">0.724 ms</span></div>
+              <p class="bench-note">272 iters per sample, 15 ABBA rounds, lower is faster.</p>
+            </div>
+            
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">WASM32 freestanding (Node v22 V8)</span>
+                <span class="bench-verdict is-blood">Blood 3.48x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:28.7%"></div></div><span class="bar-val">0.289 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">1.005 ms</span></div>
+              <p class="bench-note">120 iters per sample, 0 host imports, lower is faster.</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native ELF binary size</span>
+                <span class="bench-verdict is-blood">-46% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:54.1%"></div></div><span class="bar-val">190.3 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">351.8 KiB</span></div>
+              <p class="bench-note">WASM Oz gzip: <strong>15.1 KiB</strong> vs Rust 32.4 KiB (-53%)</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native peak RSS</span>
+                <span class="bench-verdict is-blood">-17% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:82.7%"></div></div><span class="bar-val">1604 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">1940 KiB</span></div>
+              <p class="bench-note">Measured with default overflow traps enabled in Blood.</p>
+            </div>
+          </div>
+          
+          <div class="verify-box">
+            <div><span class="verify-label">Fixture size</span><span class="verify-val">16008 bytes</span></div>
+            <div><span class="verify-label">FNV-1a parity checksum</span><span class="verify-val">17602281749415531011</span></div>
+            <div><span class="verify-label">5x liveness scaling</span><span class="verify-val">Blood 4.97x / Rust 4.99x</span></div>
+            <div style="grid-column: 1 / -1;"><span class="verify-label">Fixture SHA-256</span><span class="verify-val">ea577a7bbaae038858933fdc148f420eaee441a87dc9f84a3d0a638c6d6d6c00</span></div>
+          </div>
+          <div class="caveat-box"><strong>Methodology note</strong><p><strong>Blood is 4.07× faster natively</strong> (<code>0.178 ms</code> vs <code>0.724 ms</code>) and <strong>Blood is 3.48× faster in WASM32</strong> (-53% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -46% native ELF, and -17% Peak RSS.</p></div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>Pure <strong>Blood <code>v0.0.26</code></strong> implementation of the <strong>Uber H3 v4</strong> hierarchical hexagonal geospatial indexing system (<code>caps: []</code>, <code>0 unsafe</code>, zero external dependencies, freestanding <code>wasm32-unknown-unknown</code> compatible).</p>
+<h2 id="doc-highlights">Highlights<a class="heading-anchor" href="#doc-highlights" aria-label="Link to section">#</a></h2>
+<ul><li><strong>100% Bit-for-Bit Parity with Uber H3 v4 &amp; <code>h3o</code>:</strong> Exact 64-bit <code>CellIndex</code> (mode 1), <code>DirectedEdgeIndex</code> (mode 2), and <code>VertexIndex</code> (mode 4) bitfields across all 16 resolutions (<code>0..=15</code>), all 122 base cells, all 20 icosahedron faces, and all 12 pentagons.</li><li><strong>Zero-Allocation Hot Path (<code>@budget(max_heap_allocs: 0)</code> proved):</strong> <code>LatLng.to_cell</code>, <code>LatLngIndexer.to_cell</code>, <code>CellIndex.to_latlng</code>, <code>CellIndex.from_u64</code>, <code>CellIndex.from_hex_bytes</code>, <code>CellIndex.to_hex_into</code>, <code>parent</code>, <code>center_child</code>, <code>children_into</code>, <code>child_position</code>, <code>child_at_position</code>, <code>grid_disk_into</code> (fast spiral <strong>and</strong> stack-backed pentagon-safe BFS for <code>k &lt;= 4</code>), <code>grid_ring_into</code>, <code>grid_distance</code>, <code>is_neighbor_with</code>, <code>to_local_ij</code>, <code>from_local_ij</code>, <code>boundary</code>, <code>area_km2</code>, <code>icosahedron_faces</code>, <code>edges_into</code>, <code>edge_length_km</code>, and <code>VertexIndex.to_latlng</code> perform <strong>0 heap allocations</strong>.</li><li><strong>Algebraic Gnomonic Projection Optimization:</strong> Uses 10 antipodal icosahedron face pairs and precomputed orthonormal Class II / Class III tangent bases <code>(U, V)</code> so <code>acos</code>, <code>tan</code>, <code>atan2</code>, and <code>sin_cos(theta)</code> cancel out algebraically in <code>LatLng.to_cell</code>, and <code>atan2</code>/<code>sin_cos</code> cancel out in <code>CellIndex.to_latlng</code> and <code>CellIndex.boundary</code>, paired with exact integer aperture-7 division (<code>div_round_7</code>) and <code>AB = BA = 7I</code> matrix pair cancellation.</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<p>Add <code>h3_hex</code> to your <code>package.blood</code> dependencies:</p>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    caps: []
+    deps: [
+        <span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;h3_hex&quot;</span>, git: <span class="tok-str">&quot;https://github.com/Blood-Libs/h3-hex&quot;</span>, caps: [] }
+    ]
+}</code></pre></div>
+<h2 id="doc-quick-example">Quick Example<a class="heading-anchor" href="#doc-quick-example" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2">namespace example
+
+<span class="tok-kw">pub</span> <span class="tok-kw">fn</span> demo() -&gt; <span class="tok-type">bool</span> <span class="tok-kw">fails</span> { h3_hex.H3Error } {
+    <span class="tok-kw">let</span> r9: h3_hex.Resolution = h3_hex.Resolution.from_u8(<span class="tok-num">9u8</span>)?
+    <span class="tok-kw">let</span> sf: h3_hex.LatLng = h3_hex.LatLng.from_degrees(<span class="tok-num">37.775938728915946</span>, -<span class="tok-num">122.41795063018799</span>)?
+    <span class="tok-kw">let</span> cell: h3_hex.CellIndex = sf.to_cell(r9)
+    <span class="tok-com">// &quot;8928308280fffff&quot;</span>
+    <span class="tok-kw">let</span> hex_str: <span class="tok-type">str</span> = cell.to_hex()
+
+    <span class="tok-com">// Hierarchy (zero-alloc)</span>
+    <span class="tok-kw">let</span> parent5: h3_hex.CellIndex = cell.parent(h3_hex.Resolution.from_u8(<span class="tok-num">5u8</span>)?) ?? cell
+    <span class="tok-kw">let</span> center10: h3_hex.CellIndex = cell.center_child(h3_hex.Resolution.from_u8(<span class="tok-num">10u8</span>)?) ?? cell
+
+    <span class="tok-com">// Zero-alloc k-ring disk into stack buffer</span>
+    <span class="tok-kw">let</span> disk: [h3_hex.CellIndex; <span class="tok-num">19</span>] = [cell; <span class="tok-num">19</span>]
+    <span class="tok-kw">let</span> n: <span class="tok-type">u64</span> = cell.grid_disk_into(<span class="tok-num">2u32</span>, <span class="tok-kw">mut</span> disk)?
+
+    <span class="tok-com">// Geodesic area &amp; boundary (stack-allocated, zero-alloc)</span>
+    <span class="tok-kw">let</span> area: <span class="tok-type">f64</span> = cell.area_km2()
+    <span class="tok-kw">let</span> bnd: h3_hex.Boundary = cell.boundary()
+
+    hex_str == <span class="tok-str">&quot;8928308280fffff&quot;</span>
+        &amp;&amp; parent5.resolution().to_u8() == <span class="tok-num">5u8</span>
+        &amp;&amp; center10.resolution().to_u8() == <span class="tok-num">10u8</span>
+        &amp;&amp; n == <span class="tok-num">19u64</span>
+        &amp;&amp; bnd.len() == <span class="tok-num">6u64</span>
+        &amp;&amp; area &gt; <span class="tok-num">0.0</span>
+}</code></pre></div>
+<h2 id="doc-parity-coverage-vs-uber-h3-v4-h3o">Parity &amp; Coverage vs Uber H3 v4 / <code>h3o</code><a class="heading-anchor" href="#doc-parity-coverage-vs-uber-h3-v4-h3o" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Category</th><th>Uber H3 v4 / <code>h3o</code> API</th><th><code>h3_hex</code> API</th><th>Status</th></tr></thead><tbody><tr><td>Indexing</td><td><code>latLngToCell</code> / <code>LatLng::to_cell</code></td><td><code>LatLng.to_cell</code>, <code>latlng_to_cell</code>, <code>LatLngIndexer</code></td><td>Complete (0-alloc)</td></tr><tr><td>Centroid &amp; Boundary</td><td><code>cellToLatLng</code>, <code>cellToBoundary</code></td><td><code>CellIndex.to_latlng</code>, <code>CellIndex.boundary</code></td><td>Complete (0-alloc, Class III distortion)</td></tr><tr><td>Validation &amp; Hex</td><td><code>isValidCell</code>, <code>stringToH3</code>, <code>h3ToString</code>, <code>constructCell</code></td><td><code>CellIndex.from_u64</code>, <code>is_valid_cell</code>, <code>from_hex_bytes</code>, <code>to_hex_into</code>, <code>from_raw_parts</code></td><td>Complete (0-alloc)</td></tr><tr><td>Inspection</td><td><code>getResolution</code>, <code>getBaseCellNumber</code>, <code>isPentagon</code>, <code>isResClassIII</code>, <code>getIcosahedronFaces</code>, <code>maxFaceCount</code>, <code>getIndexDigit</code></td><td><code>resolution</code>, <code>base_cell</code>, <code>is_pentagon</code>, <code>is_res_class3</code>, <code>icosahedron_faces</code>, <code>max_face_count</code>, <code>direction_at</code></td><td>Complete (0-alloc)</td></tr><tr><td>Hierarchy</td><td><code>cellToParent</code>, <code>cellToCenterChild</code>, <code>cellToChildren</code>, <code>cellToChildrenSize</code>, <code>cellToChildPos</code>, <code>childPosToCell</code></td><td><code>parent</code>, <code>center_child</code>, <code>children_into</code>, <code>children</code>, <code>children_count</code>, <code>child_position</code>, <code>child_at_position</code></td><td>Complete</td></tr><tr><td>Compaction</td><td><code>compactCells</code>, <code>uncompactCells</code>, <code>uncompactCellsSize</code></td><td><code>compact_cells</code>, <code>uncompact_cells</code>, <code>uncompact_size</code></td><td>Complete</td></tr><tr><td>Grid Traversal</td><td><code>gridDisk</code>, <code>gridDiskDistances</code>, <code>gridRing</code>, <code>gridDistance</code>, <code>gridPathCells</code>, <code>areNeighborCells</code>, <code>cellToLocalIj</code>, <code>localIjToCell</code></td><td><code>grid_disk_into</code>, <code>grid_disk</code>, <code>grid_disk_distances_into</code>, <code>grid_ring_into</code>, <code>grid_ring</code>, <code>grid_distance</code>, <code>grid_path_cells</code>, <code>is_neighbor_with</code>, <code>to_local_ij</code>, <code>from_local_ij</code></td><td>Complete (pentagon-safe)</td></tr><tr><td>Directed Edges</td><td><code>cellsToDirectedEdge</code>, <code>originToDirectedEdges</code>, <code>isValidDirectedEdge</code>, <code>getDirectedEdgeOrigin</code>, <code>getDirectedEdgeDestination</code>, <code>directedEdgeToBoundary</code>, <code>edgeLength*</code></td><td><code>CellIndex.edge_to</code>, <code>edges_into</code>, <code>edges</code>, <code>DirectedEdgeIndex.*</code>, <code>edge_length_km</code>, <code>edge_length_rads</code></td><td>Complete (0-alloc)</td></tr><tr><td>Vertices</td><td><code>cellToVertex</code>, <code>cellToVertexes</code>, <code>vertexToLatLng</code>, <code>isValidVertex</code>, <code>isValidIndex</code></td><td><code>CellIndex.vertex</code>, <code>vertexes</code>, <code>VertexIndex.*</code>, <code>is_valid_vertex</code>, <code>is_valid_index</code></td><td>Complete (0-alloc)</td></tr><tr><td>Geodesic Metrics</td><td><code>cellArea*</code>, <code>getHexagonAreaAvg*</code>, <code>getHexagonEdgeLengthAvg*</code>, <code>greatCircleDistance*</code>, <code>getNumCells</code>, <code>getRes0Cells</code>, <code>getPentagons</code></td><td><code>area_rads2/km2/m2</code>, <code>Resolution.area_*</code>, <code>Resolution.edge_length_*</code>, <code>LatLng.distance_*</code>, <code>Resolution.cell_count</code>, <code>base_cells</code>, <code>pentagons</code></td><td>Complete (0-alloc)</td></tr><tr><td>Polygon Rasterization</td><td><code>polygonToCells</code> / <code>cellsToMultiPolygon</code> (<code>h3o</code> <code>geo</code> feature)</td><td>—</td><td>Deferred to phase 2</td></tr></tbody></table></div>
+<h2 id="doc-known-limitations">Known Limitations<a class="heading-anchor" href="#doc-known-limitations" aria-label="Link to section">#</a></h2>
+<ul><li>Arbitrary GeoJSON/polygon rasterization (<code>polygonToCells</code>) and multi-polygon dissolving (<code>cellsToMultiPolygon</code>, gated behind the optional <code>geo</code> feature in <code>h3o</code>) are intentionally outside v0.1.0 scope and planned for a future release.</li><li>As in the Uber H3 v4 specification, <code>to_local_ij</code> and <code>grid_distance</code> fail with <code>H3Error.HexGrid</code> or <code>H3Error.PentagonDistortion</code> when cells span non-adjacent base cells or opposite sides of a pentagon distortion zone.</li></ul>
+<h2 id="doc-verification">Verification<a class="heading-anchor" href="#doc-verification" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">sh</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy sh snippet">Copy</button></div><pre><code id="doc-code-3"><span class="tok-kw">blood</span> <span class="tok-kw">check</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">lint</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">test</span> --engine vm</code></pre></div>
+<h2 id="doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101">Benchmarks (Blood <code>v0.0.26</code> / pkg <code>v0.1.0</code> vs Rust <code>1.101</code>)<a class="heading-anchor" href="#doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101" aria-label="Link to section">#</a></h2>
+<p>Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/<code>wasm-ld</code> 18.1.3, <code>rustc 1.101.0</code>, Node.js v22.24.0 V8, <code>wasm-opt</code> 108, <code>gzip -9 -n</code>) against <code>h3o</code> 0.12.0 using identical fixtures, identical FNV-1a 64-bit output checksums (<code>17602281749415531011</code>), ABBA interleaving, and <code>5×</code> liveness gates. Full harness and all 116 libraries: <a href="../benchmarks/"><code>Blood-Libs/benchmarks</code></a>.</p>
+<p><strong>Workload:</strong> 112-h3-hex Benchmark Workload (Uber H3 v4 Hexagonal Geospatial Indexing)</p>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Blood <code>v0.0.26</code> (<code>0 unsafe</code>)</th><th class="num">Rust <code>1.101</code> (<code>lto=fat</code>)</th><th>Comparison</th></tr></thead><tbody><tr><td><strong>Native x86_64 speed</strong> (median, 15 ABBA)</td><td class="num">0.178 ms/call</td><td class="num">0.724 ms/call</td><td><strong>Blood 4.07× faster</strong></td></tr><tr><td><strong>Native Peak RSS</strong> (<code>/usr/bin/time -v</code>)</td><td class="num">1604 KiB</td><td class="num">1940 KiB</td><td>-17%</td></tr><tr><td><strong>Native ELF binary</strong> (stripped release)</td><td class="num">190.3 KiB</td><td class="num">351.8 KiB</td><td>-46%</td></tr><tr><td><strong>Release build time</strong> (cold)</td><td class="num">2.5s</td><td class="num">5.4s</td><td>2.2× faster Blood build</td></tr><tr><td><strong>WASM32 speed</strong> (Node V8, 0 host imports)</td><td class="num">0.289 ms/call</td><td class="num">1.005 ms/call</td><td><strong>Blood 3.48× faster</strong></td></tr><tr><td><strong>WASM32 <code>speed</code> size</strong> (raw / <code>gzip -9 -n</code>)</td><td class="num">50.9 KiB / <strong>19.5 KiB</strong></td><td class="num">80.4 KiB / 34.0 KiB</td><td>-43% gzip</td></tr><tr><td><strong>WASM32 <code>size + wasm-opt -Oz</code></strong> (raw / gz)</td><td class="num">27.6 KiB / <strong>15.1 KiB</strong></td><td class="num">66.9 KiB / 32.4 KiB</td><td>-53% gzip</td></tr><tr><td><strong>Native LLVM test suite</strong> (<code>--engine native</code>)</td><td class="num"><code>ok listed=0 picked=21 executed=21 passed=21 failed=0 skipped=0 refused=0</code> (1.54s)</td><td class="num">—</td><td>0 failed, 0 refused</td></tr></tbody></table></div>
+<blockquote><p><strong>Honest note:</strong> <strong>Blood is 4.07× faster natively</strong> (<code>0.178 ms</code> vs <code>0.724 ms</code>) and <strong>Blood is 3.48× faster in WASM32</strong> (-53% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -46% native ELF, and -17% Peak RSS.</p></blockquote>
+<h2 id="doc-license-attribution">License &amp; Attribution<a class="heading-anchor" href="#doc-license-attribution" aria-label="Link to section">#</a></h2>
+<p>Licensed under the <strong>Apache License, Version 2.0</strong> (<a href="https://github.com/Blood-Libs/h3-hex/blob/main/LICENSE" rel="noopener">LICENSE</a>). See <a href="https://github.com/Blood-Libs/h3-hex/blob/main/NOTICE.md" rel="noopener">NOTICE.md</a> for upstream credits to Uber H3 (Apache-2.0) and HydroniumLabs <code>h3o</code> (BSD-3-Clause).</p></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">12 Blood files, 5,623 LOC, 14 public functions, and 35 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 11 of 11 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="bits.blood  pub const mode_cell pub const mode_directed_edge pub const mode_undirected_edge pub const mode_vertex"><summary><span class="mod-file">bits.blood</span><span class="mod-meta mod-hide-sm">334 LOC</span><span class="mod-meta mod-hide-sm">4 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MODE_CELL</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MODE_DIRECTED_EDGE</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MODE_UNDIRECTED_EDGE</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MODE_VERTEX</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/h3-hex/blob/main/bits.blood" rel="noopener">View bits.blood on GitHub</a></p></div></details><details class="module-row" data-search="cell.blood pub fn is_valid_cell(value: u64) -&gt; bool pub fn compact_cells(cells: [cellindex]) -&gt; vec&lt;cellindex&gt; fails pub fn uncompact_size(compacted: [cellindex], target: resolution) -&gt; u64 fails pub fn uncompact_cells(compacted: [cellindex], target: resolution) -&gt; vec&lt;cellindex&gt; fails "><summary><span class="mod-file">cell.blood</span><span class="mod-meta mod-hide-sm">640 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">4 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_cell(value: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> compact_cells(cells: [CellIndex]) -&gt; <span class="tok-type">Vec</span>&lt;CellIndex&gt; <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> uncompact_size(compacted: [CellIndex], target: Resolution) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> uncompact_cells(compacted: [CellIndex], target: Resolution) -&gt; <span class="tok-type">Vec</span>&lt;CellIndex&gt; <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/h3-hex/blob/main/cell.blood" rel="noopener">View cell.blood on GitHub</a></p></div></details><details class="module-row" data-search="coord.blood pub fn latlng_to_cell(lat_deg: f64, lng_deg: f64, res: u8) -&gt; cellindex fails pub struct latlngindexer"><summary><span class="mod-file">coord.blood</span><span class="mod-meta mod-hide-sm">914 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">1 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> LatLngIndexer</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> latlng_to_cell(lat_deg: <span class="tok-type">f64</span>, lng_deg: <span class="tok-type">f64</span>, res: <span class="tok-type">u8</span>) -&gt; CellIndex <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/h3-hex/blob/main/coord.blood" rel="noopener">View coord.blood on GitHub</a></p></div></details><details class="module-row" data-search="edge.blood pub fn is_valid_directed_edge(value: u64) -&gt; bool pub fn edge_length_km(e: directededgeindex) -&gt; f64 pub fn edge_length_rads(e: directededgeindex) -&gt; f64 pub fn is_valid_vertex(value: u64) -&gt; bool pub fn is_valid_index(value: u64) -&gt; bool "><summary><span class="mod-file">edge.blood</span><span class="mod-meta mod-hide-sm">419 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">5 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_directed_edge(value: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> edge_length_km(e: DirectedEdgeIndex) -&gt; <span class="tok-type">f64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> edge_length_rads(e: DirectedEdgeIndex) -&gt; <span class="tok-type">f64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_vertex(value: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_index(value: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">bool</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/h3-hex/blob/main/edge.blood" rel="noopener">View edge.blood on GitHub</a></p></div></details><details class="module-row" data-search="error.blood  pub enum h3error"><summary><span class="mod-file">error.blood</span><span class="mod-meta mod-hide-sm">64 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> H3Error</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/h3-hex/blob/main/error.blood" rel="noopener">View error.blood on GitHub</a></p></div></details><details class="module-row" data-search="grid.blood pub fn max_grid_disk_size(k: u32) -&gt; u64 pub fn max_grid_ring_size(k: u32) -&gt; u64 "><summary><span class="mod-file">grid.blood</span><span class="mod-meta mod-hide-sm">863 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">2 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> max_grid_disk_size(k: <span class="tok-type">u32</span>) -&gt; <span class="tok-type">u64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> max_grid_ring_size(k: <span class="tok-type">u32</span>) -&gt; <span class="tok-type">u64</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/h3-hex/blob/main/grid.blood" rel="noopener">View grid.blood on GitHub</a></p></div></details><details class="module-row" data-search="tables.blood  pub const earth_radius_km pub const max_resolution pub const max_base_cell pub const num_icosa_faces pub const num_pentagons pub const num_hex_verts pub const num_pent_verts"><summary><span class="mod-file">tables.blood</span><span class="mod-meta mod-hide-sm">740 LOC</span><span class="mod-meta mod-hide-sm">7 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> EARTH_RADIUS_KM</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MAX_RESOLUTION</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MAX_BASE_CELL</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> NUM_ICOSA_FACES</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> NUM_PENTAGONS</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> NUM_HEX_VERTS</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> NUM_PENT_VERTS</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/h3-hex/blob/main/tables.blood" rel="noopener">View tables.blood on GitHub</a></p></div></details><details class="module-row" data-search="types.blood pub fn great_circle_distance_km(a: latlng, b: latlng) -&gt; f64 pub fn great_circle_distance_rads(a: latlng, b: latlng) -&gt; f64 pub struct resolution pub struct basecell pub struct direction pub const dir_center pub const dir_k pub const dir_j pub const dir_jk pub const dir_i pub const dir_ik pub const dir_ij pub struct face pub struct faceset pub struct latlng pub struct boundary pub struct coordij pub struct coordijk pub struct coordcube pub struct faceijk pub struct cellindex pub struct localij pub struct directededgeindex pub struct vertexindex"><summary><span class="mod-file">types.blood</span><span class="mod-meta mod-hide-sm">649 LOC</span><span class="mod-meta mod-hide-sm">22 types</span><span class="mod-meta">2 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Resolution</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BaseCell</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Direction</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DIR_CENTER</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DIR_K</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DIR_J</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DIR_JK</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DIR_I</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DIR_IK</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DIR_IJ</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Face</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> FaceSet</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> LatLng</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Boundary</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> CoordIJ</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> CoordIJK</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> CoordCube</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> FaceIJK</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> CellIndex</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> LocalIJ</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> DirectedEdgeIndex</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VertexIndex</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> great_circle_distance_km(a: LatLng, b: LatLng) -&gt; <span class="tok-type">f64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> great_circle_distance_rads(a: LatLng, b: LatLng) -&gt; <span class="tok-type">f64</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/h3-hex/blob/main/types.blood" rel="noopener">View types.blood on GitHub</a></p></div></details><details class="module-row" data-search="cell_tests.blood test suite"><summary><span class="mod-file">cell_tests.blood</span><span class="mod-meta mod-hide-sm">439 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/h3-hex/blob/main/cell_tests.blood" rel="noopener">View cell_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="grid_edge_tests.blood test suite"><summary><span class="mod-file">grid_edge_tests.blood</span><span class="mod-meta mod-hide-sm">376 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/h3-hex/blob/main/grid_edge_tests.blood" rel="noopener">View grid_edge_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="property_budget_tests.blood test suite"><summary><span class="mod-file">property_budget_tests.blood</span><span class="mod-meta mod-hide-sm">185 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/h3-hex/blob/main/property_budget_tests.blood" rel="noopener">View property_budget_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>h3_hex</code> are documented in this file.</p>
+<h2 id="chg-010---2026-12-31">[0.1.0] - 2026-12-31<a class="heading-anchor" href="#chg-010---2026-12-31" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li><strong>64-Bit H3 v4 Index Core &amp; Strict Validation (<code>bits.blood</code>, <code>types.blood</code>, <code>cell.blood</code>, <code>error.blood</code>):</strong></li><li>Full 64-bit bitfield layout for <code>CellIndex</code> (mode 1), <code>DirectedEdgeIndex</code> (mode 2), and <code>VertexIndex</code> (mode 4) across all 16 resolutions (<code>0..=15</code>) and all 122 base cells (<code>0..=121</code>).</li><li>Branch-minimal SWAR <code>CellIndex.from_u64</code> validator rejecting tainted reserved bits, invalid modes, base cells <code>&gt; 121</code>, broken unused <code>0b111</code> tails, unexpected <code>0b111</code> digits inside active resolutions, and deleted <code>K</code>-axis subsequences on the 12 pentagons.</li><li>Zero-allocation hexadecimal parsing (<code>from_hex_bytes</code>, <code>from_hex</code>) and formatting (<code>to_hex_into</code>, <code>to_hex</code>).</li><li>Hierarchical <code>Ord</code> matching <code>h3o</code> (ignoring resolution bits so children sort adjacent to ancestors), plus <code>first</code>, <code>last</code>, <code>succ</code>, <code>pred</code>, <code>base_cells</code>, <code>Resolution.pentagons</code>, <code>from_raw_parts</code>, and <code>is_valid_index</code>.</li><li><strong>Exact Algebraic Gnomonic Icosahedral Projection (<code>tables.blood</code>, <code>coord.blood</code>):</strong></li><li>Complete 20-face icosahedron geometry, 122 base cell metadata/rotation/neighbor tables, 540-entry packed <code>FACE_IJK_BASE_CELLS</code> L1-compact table, and antipodal 10-pair closest-face selection.</li><li>Precomputed orthonormal Class II and Class III tangent bases <code>(U, V)</code> eliminating <code>acos</code>, <code>tan</code>, <code>atan2</code>, and <code>sin_cos(theta)</code> from forward <code>LatLng.to_cell</code> and eliminating <code>atan2</code> and <code>sin_cos</code> from inverse <code>CellIndex.to_latlng</code> and <code>CellIndex.boundary</code>, achieving bit-for-bit parity with Uber H3 v4 and <code>h3o</code>.</li><li>Exact integer aperture-7 upward quantization (<code>div_round_7</code>) and pair-canceling downward matrix evaluation (<code>AB = BA = 7I</code>).</li><li>Full cell boundaries (<code>Boundary</code>, stack-allocated, zero-alloc) including Class III icosahedron edge-crossing distortion vertices for both hexagons (6–7+ vertices) and pentagons (5 or 10 vertices).</li><li>Multi-resolution <code>LatLngIndexer</code> reusing sphere projection and closest-face lookup across resolutions.</li><li><strong>Hierarchy &amp; Compaction (<code>cell.blood</code>):</strong></li><li><code>parent</code>, <code>center_child</code>, <code>children_count</code>, <code>children_into</code> (zero-alloc), <code>children</code>, <code>child_position</code>, <code>child_at_position</code>, <code>compact_cells</code>, <code>uncompact_cells</code>, and <code>uncompact_size</code> with full pentagon deleted-<code>K</code> handling.</li><li><strong>Grid Traversal &amp; Local IJ (<code>grid.blood</code>):</strong></li><li><code>grid_disk_into</code> (zero-alloc fast spiral + zero-alloc stack-backed pentagon-safe BFS for <code>k &lt;= 4</code>), <code>grid_disk</code>, <code>grid_disk_distances_into</code>, <code>grid_disk_distances</code>, <code>grid_disk_safe</code>, <code>grid_disk_distances_safe</code>, <code>grid_ring_into</code>, <code>grid_ring</code>, <code>max_grid_disk_size</code>, <code>max_grid_ring_size</code>.</li><li><code>is_neighbor_with</code> (fast same-parent sibling lookup + zero-alloc 1-ring fallback), <code>to_local_ij</code>, <code>from_local_ij</code>, <code>grid_distance</code>, <code>grid_path_cells_size</code>, and <code>grid_path_cells</code>.</li><li><strong>Directed Edges, Vertices &amp; Geodesic Metrics (<code>edge.blood</code>, <code>coord.blood</code>, <code>types.blood</code>):</strong></li><li><code>DirectedEdgeIndex</code> validation, <code>edge_to</code>, <code>edges_into</code>, <code>edges</code>, <code>origin</code>, <code>destination</code>, <code>cells</code>, <code>reverse</code>, <code>boundary</code>, <code>vertexes</code>, <code>length_rads</code>, <code>length_km</code>, <code>length_m</code>.</li><li><code>VertexIndex</code> canonical owner resolution, validation, and <code>to_latlng</code>.</li><li>Kahan-summed Cagnoli spherical polygon area (<code>area_rads2</code>, <code>area_km2</code>, <code>area_m2</code>), resolution average tables, and Haversine great-circle distances (<code>distance_rads</code>, <code>distance_km</code>, <code>distance_m</code>).</li><li><strong>Verification Suite (<code>cell_tests.blood</code>, <code>grid_edge_tests.blood</code>, <code>property_budget_tests.blood</code>):</strong></li><li>21 test suites verifying 67 official Uber H3 <code>latLngToCell</code> dataset vectors, world cities/poles/antimeridian/face centers across <code>0..=15</code>, all 12 pentagons across <code>0..=15</code>, all 122 base cells covering <code>4 * pi</code> steradians to <code>&lt; 1e-10</code>, <code>@budget(max_heap_allocs: 0)</code> proofs across the full hot path, and <code>std.Tape</code> property/fuzz tests.</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Geospatial &amp; Geometry. Topics: blood, blood-lang, geospatial, h3, hexgrid, spatial-index, uber-h3, wasm32, zero-unsafe.</p>
+        <div class="related-grid"><a class="pkg-card" href="../geo-rstar/"><div class="pkg-card-top"><span class="pkg-name">geo-rstar</span><span class="pkg-ver">v0.2.1</span></div><p class="pkg-desc">2D geospatial algorithms, WGS84 geodesics, GeoJSON/WKT, and R*-tree spatial index</p></a><a class="pkg-card" href="../geohash-olc/"><div class="pkg-card-top"><span class="pkg-name">geohash-olc</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Geohash, Google Open Location Code (Plus Codes), Bing Quadkey, and Slippy Map Web Mercator spatial grid codecs</p></a><a class="pkg-card" href="../wkt-wkb/"><div class="pkg-card-top"><span class="pkg-name">wkt-wkb</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">OGC Simple Features WKT/EWKT and ISO/PostGIS WKB/EWKB geospatial codecs with GeoJSON bridge</p></a><a class="pkg-card" href="../mvt-polyline/"><div class="pkg-card-top"><span class="pkg-name">mvt-polyline</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Mapbox Vector Tiles v2.1 (MVT) codec, Google Encoded Polyline 5/6, and Slippy Map XYZ/Quadkey/Mercator math</p></a><a class="pkg-card" href="../gpx-kml/"><div class="pkg-card-top"><span class="pkg-name">gpx-kml</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">GPX 1.1/1.0, OGC KML 2.2, and Garmin TCX streaming parser, serializer, Haversine stats, and Ramer-Douglas-Peucker simplification</p></a><a class="pkg-card" href="../shapefile-dbf/"><div class="pkg-card-top"><span class="pkg-name">shapefile-dbf</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">ESRI Shapefile (.shp/.shx) all 14 ShapeTypes + dBASE III/IV/VFP (.dbf) 9 field types reader, writer &amp; zero-alloc streaming parsers</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../audio-tags/"><span class="pager-dir">Previous package</span><span class="pager-name">audio-tags</span></a><a class="next" href="../imap-smtp-wire/"><span class="pager-dir">Next package</span><span class="pager-name">imap-smtp-wire</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: Apache-2.0.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>
